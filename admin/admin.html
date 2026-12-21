@@ -106,6 +106,7 @@
                             <h5>Top Destinations</h5>
                             <p id="destinations-chart-empty" class="text-muted text-center py-5 mb-0" role="status">Loading destination analytics...</p>
                             <canvas id="destinationsChart" class="d-none"></canvas>
+                            <p id="destinations-chart-note" class="text-muted text-center small mt-2 mb-0 d-none" role="status"></p>
                         </div>
                     </div>
                 </div>
@@ -653,13 +654,19 @@
 
         const destinations = Array.isArray(analytics.topDestinations) ? analytics.topDestinations : [];
         const hasDestinations = destinations.length > 0;
+        const unrecognizedBookings = Number(analytics.unrecognizedDestinationBookings) || 0;
         const destinationsCanvas = document.getElementById('destinationsChart');
         const destinationsEmpty = document.getElementById('destinations-chart-empty');
+        const destinationsNote = document.getElementById('destinations-chart-note');
         destinationsChart.data.labels = destinations.map(item => item.label);
         destinationsChart.data.datasets[0].data = destinations.map(item => Number(item.value) || 0);
         destinationsCanvas.classList.toggle('d-none', !hasDestinations);
         destinationsEmpty.classList.toggle('d-none', hasDestinations);
-        destinationsEmpty.textContent = 'No destination bookings recorded yet.';
+        destinationsEmpty.textContent = unrecognizedBookings
+            ? `No recognized destinations. ${unrecognizedBookings} booking${unrecognizedBookings === 1 ? '' : 's'} excluded because the destination is not a known Egyptian location.`
+            : 'No destination bookings recorded yet.';
+        destinationsNote.textContent = `Excluded ${unrecognizedBookings} booking${unrecognizedBookings === 1 ? '' : 's'} with unrecognized destinations.`;
+        destinationsNote.classList.toggle('d-none', !hasDestinations || !unrecognizedBookings);
         if (hasDestinations) destinationsChart.resize();
         destinationsChart.update();
     }
@@ -676,6 +683,7 @@
         } catch (error) {
             document.getElementById('bookings-chart-empty').textContent = 'Unable to load booking analytics.';
             document.getElementById('destinations-chart-empty').textContent = 'Unable to load destination analytics.';
+            document.getElementById('destinations-chart-note').classList.add('d-none');
             showToast(error.message, 'error');
         }
     }

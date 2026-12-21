@@ -9,6 +9,103 @@ const Offer = require('../models/Offer');
 const Attraction = require('../models/Attraction');
 const Post = require('../models/Post');
 
+function normalizeDestination(value) {
+    return String(value || '')
+        .normalize('NFKD')
+        .replace(/\p{M}/gu, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim()
+        .replace(/\s+/g, ' ');
+}
+
+const GOVERNORATE_ALIASES = new Map([
+    ['cairo', 'Cairo'],
+    ['القاهرة', 'Cairo'],
+    ['giza', 'Giza'],
+    ['الجيزة', 'Giza'],
+    ['alexandria', 'Alexandria'],
+    ['الإسكندرية', 'Alexandria'],
+    ['اسكندرية', 'Alexandria'],
+    ['luxor', 'Luxor'],
+    ['الأقصر', 'Luxor'],
+    ['الاقصر', 'Luxor'],
+    ['aswan', 'Aswan'],
+    ['أسوان', 'Aswan'],
+    ['sohag', 'Sohag'],
+    ['سوهاج', 'Sohag'],
+    ['red sea', 'Red Sea'],
+    ['البحر الأحمر', 'Red Sea'],
+    ['south sinai', 'South Sinai'],
+    ['جنوب سيناء', 'South Sinai'],
+    ['north sinai', 'North Sinai'],
+    ['شمال سيناء', 'North Sinai'],
+    ['matruh', 'Matruh'],
+    ['matrouh', 'Matruh'],
+    ['مطروح', 'Matruh'],
+    ['fayoum', 'Fayoum'],
+    ['faiyum', 'Fayoum'],
+    ['الفيوم', 'Fayoum'],
+    ['new valley', 'New Valley'],
+    ['الوادي الجديد', 'New Valley'],
+    ['ismailia', 'Ismailia'],
+    ['الإسماعيلية', 'Ismailia'],
+    ['minya', 'Minya'],
+    ['المنيا', 'Minya'],
+    ['port said', 'Port Said'],
+    ['بورسعيد', 'Port Said'],
+    ['beni suef', 'Beni Suef'],
+    ['بني سويف', 'Beni Suef'],
+    ['assiut', 'Assiut'],
+    ['أسيوط', 'Assiut'],
+    ['qena', 'Qena'],
+    ['قنا', 'Qena'],
+    ['damietta', 'Damietta'],
+    ['دمياط', 'Damietta'],
+    ['suez', 'Suez'],
+    ['السويس', 'Suez'],
+    ['beheira', 'Beheira'],
+    ['البحيرة', 'Beheira'],
+    ['gharbia', 'Gharbia'],
+    ['الغربية', 'Gharbia'],
+    ['dakahlia', 'Dakahlia'],
+    ['الدقهلية', 'Dakahlia'],
+    ['menoufia', 'Menoufia'],
+    ['المنوفية', 'Menoufia'],
+    ['kafr el sheikh', 'Kafr El Sheikh'],
+    ['كفر الشيخ', 'Kafr El Sheikh'],
+    ['sharqia', 'Sharqia'],
+    ['الشرقية', 'Sharqia']
+].map(([alias, label]) => [normalizeDestination(alias), label]));
+
+const DESTINATION_ALIASES = new Map([
+    ['hurghada', 'Hurghada'],
+    ['الغردقة', 'Hurghada'],
+    ['marsa alam', 'Marsa Alam'],
+    ['مرسى علم', 'Marsa Alam'],
+    ['sharm el sheikh', 'Sharm El Sheikh'],
+    ['شرم الشيخ', 'Sharm El Sheikh'],
+    ['dahab', 'Dahab'],
+    ['دهب', 'Dahab'],
+    ['taba', 'Taba'],
+    ['طابا', 'Taba'],
+    ['abu simbel', 'Abu Simbel'],
+    ['أبو سمبل', 'Abu Simbel'],
+    ['el gouna', 'El Gouna'],
+    ['الجونة', 'El Gouna'],
+    ['siwa oasis', 'Siwa Oasis'],
+    ['واحة سيوة', 'Siwa Oasis']
+].map(([alias, label]) => [normalizeDestination(alias), label]));
+
+function resolveKnownDestination(value, attractionGovernorates) {
+    const normalized = normalizeDestination(value);
+    if (!normalized) return null;
+    return DESTINATION_ALIASES.get(normalized)
+        || GOVERNORATE_ALIASES.get(normalized)
+        || attractionGovernorates.get(normalized)
+        || null;
+}
+
 // Analytics dashboard
 exports.getAnalytics = async (req, res) => {
     try {
@@ -31,7 +128,8 @@ exports.getAnalytics = async (req, res) => {
 
         const [
             totalUsers, totalCompanies, totalBookings,
-            totalPayments, totalReviews, totalFeedback, monthlyBookings, destinationBookings
+            totalPayments, totalReviews, totalFeedback, monthlyBookings, destinationBookings,
+            knownAttractions
         ] = await Promise.all([
             User.countDocuments(),
             Company.countDocuments(),
@@ -89,36 +187,57 @@ exports.getAnalytics = async (req, res) => {
                                 branches: [
                                     {
                                         case: { $eq: ['$type', 'offer'] },
-                                        then: { $ifNull: [{ $arrayElemAt: ['$offer.destination', 0] }, '$title'] }
+                                        then: { $arrayElemAt: ['$offer.destination', 0] }
                                     },
                                     {
                                         case: { $eq: ['$type', 'attraction'] },
                                         then: {
                                             $ifNull: [
-                                                { $arrayElemAt: ['$attraction.name', 0] },
-                                                { $ifNull: [{ $arrayElemAt: ['$attraction.governorate', 0] }, '$title'] }
+                                                { $arrayElemAt: ['$attraction.governorate', 0] },
+                                                { $arrayElemAt: ['$attraction.name', 0] }
                                             ]
                                         }
                                     },
                                     {
                                         case: { $eq: ['$type', 'proposal'] },
-                                        then: { $ifNull: [{ $arrayElemAt: ['$post.destination', 0] }, '$title'] }
+                                        then: { $arrayElemAt: ['$post.destination', 0] }
                                     }
                                 ],
-                                default: '$title'
+                                default: null
                             }
                         }
                     }
                 },
-                { $match: { destination: { $type: 'string', $ne: '' } } },
                 { $group: { _id: '$destination', bookings: { $sum: 1 } } },
-                { $sort: { bookings: -1, _id: 1 } },
-                { $limit: 5 }
-            ])
+                { $sort: { bookings: -1, _id: 1 } }
+            ]),
+            Attraction.find({ isActive: true }).select('name governorate').lean()
         ]);
 
         const revenue = totalPayments[0]?.total || 0;
         const monthlyBookingCounts = new Map(monthlyBookings.map(item => [item._id, item.bookings]));
+        const attractionGovernorates = new Map();
+        for (const attraction of knownAttractions) {
+            const name = normalizeDestination(attraction.name);
+            const governorate = GOVERNORATE_ALIASES.get(normalizeDestination(attraction.governorate));
+            if (name && governorate) attractionGovernorates.set(name, governorate);
+        }
+
+        const destinationCounts = new Map();
+        let unrecognizedDestinationBookings = 0;
+        for (const item of destinationBookings) {
+            const destination = resolveKnownDestination(item._id, attractionGovernorates);
+            const bookingCount = Number(item.bookings) || 0;
+            if (!destination) {
+                unrecognizedDestinationBookings += bookingCount;
+                continue;
+            }
+            destinationCounts.set(destination, (destinationCounts.get(destination) || 0) + bookingCount);
+        }
+        const topDestinations = [...destinationCounts.entries()]
+            .map(([label, value]) => ({ label, value }))
+            .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label))
+            .slice(0, 5);
 
         res.json({
             analytics: {
@@ -132,10 +251,8 @@ exports.getAnalytics = async (req, res) => {
                     labels: months.map(month => month.label),
                     values: months.map(month => monthlyBookingCounts.get(month.key) || 0)
                 },
-                topDestinations: destinationBookings.map(item => ({
-                    label: item._id,
-                    value: item.bookings
-                }))
+                topDestinations,
+                unrecognizedDestinationBookings
             }
         });
     } catch (err) {

@@ -32,13 +32,19 @@ function response() {
     };
 }
 
-test('admin analytics returns database-backed booking trend and top destinations', async t => {
+test('admin analytics groups known Egyptian destinations and counts unrecognized bookings', async t => {
     patch(t, User, 'countDocuments', async () => 12);
     patch(t, Company, 'countDocuments', async () => 3);
-    patch(t, Booking, 'countDocuments', async () => 9);
+    patch(t, Booking, 'countDocuments', async () => 13);
     patch(t, Payment, 'aggregate', async () => [{ total: 4200 }]);
     patch(t, Review, 'countDocuments', async () => 5);
     patch(t, Feedback, 'countDocuments', async () => 2);
+    patch(t, Attraction, 'find', () => ({
+        select() {
+            return this;
+        },
+        lean: async () => [{ name: 'Karnak Temple Complex', governorate: 'Luxor' }]
+    }));
 
     const now = new Date();
     const currentMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -46,7 +52,14 @@ test('admin analytics returns database-backed booking trend and top destinations
         if (pipeline.some(stage => stage.$lookup)) {
             const lookups = pipeline.filter(stage => stage.$lookup).map(stage => stage.$lookup.from);
             assert.deepEqual(lookups, [Offer.collection.name, Attraction.collection.name, Post.collection.name]);
-            return [{ _id: 'Luxor', bookings: 4 }, { _id: 'Cairo', bookings: 2 }];
+            return [
+                { _id: 'Luxor', bookings: 4 },
+                { _id: 'Karnak Temple Complex', bookings: 3 },
+                { _id: 'Cairo', bookings: 2 },
+                { _id: 'aaaaa', bookings: 2 },
+                { _id: 'mohamed ali', bookings: 1 },
+                { _id: null, bookings: 1 }
+            ];
         }
         return [{ _id: currentMonth, bookings: 3 }];
     });
@@ -57,15 +70,16 @@ test('admin analytics returns database-backed booking trend and top destinations
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.analytics.totalUsers, 12);
     assert.equal(res.body.analytics.totalCompanies, 3);
-    assert.equal(res.body.analytics.totalBookings, 9);
+    assert.equal(res.body.analytics.totalBookings, 13);
     assert.equal(res.body.analytics.revenue, 4200);
     assert.equal(res.body.analytics.bookingsTrend.labels.length, 12);
     assert.equal(res.body.analytics.bookingsTrend.values.length, 12);
     assert.equal(res.body.analytics.bookingsTrend.values[11], 3);
     assert.deepEqual(res.body.analytics.topDestinations, [
-        { label: 'Luxor', value: 4 },
+        { label: 'Luxor', value: 7 },
         { label: 'Cairo', value: 2 }
     ]);
+    assert.equal(res.body.analytics.unrecognizedDestinationBookings, 4);
 });
 
 test('admin analytics reports database errors instead of showing false zeroes', async t => {
@@ -75,6 +89,12 @@ test('admin analytics reports database errors instead of showing false zeroes', 
     patch(t, Payment, 'aggregate', async () => []);
     patch(t, Review, 'countDocuments', async () => 0);
     patch(t, Feedback, 'countDocuments', async () => 0);
+    patch(t, Attraction, 'find', () => ({
+        select() {
+            return this;
+        },
+        lean: async () => []
+    }));
     patch(t, Booking, 'aggregate', async () => {
         throw new Error('Database unavailable');
     });
