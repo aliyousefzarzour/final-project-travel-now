@@ -97,13 +97,13 @@ const DESTINATION_ALIASES = new Map([
     ['واحة سيوة', 'Siwa Oasis']
 ].map(([alias, label]) => [normalizeDestination(alias), label]));
 
-function resolveKnownDestination(value, attractionGovernorates) {
+function resolveDestinationLabel(value, attractionNames) {
     const normalized = normalizeDestination(value);
-    if (!normalized) return null;
+    if (!normalized) return 'Unknown destination';
     return DESTINATION_ALIASES.get(normalized)
         || GOVERNORATE_ALIASES.get(normalized)
-        || attractionGovernorates.get(normalized)
-        || null;
+        || attractionNames.get(normalized)
+        || String(value).trim().replace(/\s+/g, ' ');
 }
 
 // Analytics dashboard
@@ -193,8 +193,8 @@ exports.getAnalytics = async (req, res) => {
                                         case: { $eq: ['$type', 'attraction'] },
                                         then: {
                                             $ifNull: [
-                                                { $arrayElemAt: ['$attraction.governorate', 0] },
-                                                { $arrayElemAt: ['$attraction.name', 0] }
+                                                { $arrayElemAt: ['$attraction.name', 0] },
+                                                { $arrayElemAt: ['$attraction.governorate', 0] }
                                             ]
                                         }
                                     },
@@ -216,28 +216,21 @@ exports.getAnalytics = async (req, res) => {
 
         const revenue = totalPayments[0]?.total || 0;
         const monthlyBookingCounts = new Map(monthlyBookings.map(item => [item._id, item.bookings]));
-        const attractionGovernorates = new Map();
+        const attractionNames = new Map();
         for (const attraction of knownAttractions) {
             const name = normalizeDestination(attraction.name);
-            const governorate = GOVERNORATE_ALIASES.get(normalizeDestination(attraction.governorate));
-            if (name && governorate) attractionGovernorates.set(name, governorate);
+            if (name) attractionNames.set(name, attraction.name);
         }
 
         const destinationCounts = new Map();
-        let unrecognizedDestinationBookings = 0;
         for (const item of destinationBookings) {
-            const destination = resolveKnownDestination(item._id, attractionGovernorates);
+            const destination = resolveDestinationLabel(item._id, attractionNames);
             const bookingCount = Number(item.bookings) || 0;
-            if (!destination) {
-                unrecognizedDestinationBookings += bookingCount;
-                continue;
-            }
             destinationCounts.set(destination, (destinationCounts.get(destination) || 0) + bookingCount);
         }
         const topDestinations = [...destinationCounts.entries()]
             .map(([label, value]) => ({ label, value }))
-            .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label))
-            .slice(0, 5);
+            .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label));
 
         res.json({
             analytics: {
@@ -251,8 +244,7 @@ exports.getAnalytics = async (req, res) => {
                     labels: months.map(month => month.label),
                     values: months.map(month => monthlyBookingCounts.get(month.key) || 0)
                 },
-                topDestinations,
-                unrecognizedDestinationBookings
+                topDestinations
             }
         });
     } catch (err) {

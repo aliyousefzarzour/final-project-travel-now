@@ -32,7 +32,7 @@ function response() {
     };
 }
 
-test('admin analytics groups known Egyptian destinations and counts unrecognized bookings', async t => {
+test('admin analytics includes every booked destination and groups known aliases', async t => {
     patch(t, User, 'countDocuments', async () => 12);
     patch(t, Company, 'countDocuments', async () => 3);
     patch(t, Booking, 'countDocuments', async () => 13);
@@ -54,9 +54,10 @@ test('admin analytics groups known Egyptian destinations and counts unrecognized
             assert.deepEqual(lookups, [Offer.collection.name, Attraction.collection.name, Post.collection.name]);
             return [
                 { _id: 'Luxor', bookings: 4 },
+                { _id: 'luxor', bookings: 1 },
                 { _id: 'Karnak Temple Complex', bookings: 3 },
                 { _id: 'Cairo', bookings: 2 },
-                { _id: 'aaaaa', bookings: 2 },
+                { _id: 'aaaaa', bookings: 1 },
                 { _id: 'mohamed ali', bookings: 1 },
                 { _id: null, bookings: 1 }
             ];
@@ -75,11 +76,14 @@ test('admin analytics groups known Egyptian destinations and counts unrecognized
     assert.equal(res.body.analytics.bookingsTrend.labels.length, 12);
     assert.equal(res.body.analytics.bookingsTrend.values.length, 12);
     assert.equal(res.body.analytics.bookingsTrend.values[11], 3);
-    assert.deepEqual(res.body.analytics.topDestinations, [
-        { label: 'Luxor', value: 7 },
-        { label: 'Cairo', value: 2 }
-    ]);
-    assert.equal(res.body.analytics.unrecognizedDestinationBookings, 4);
+    const destinations = new Map(res.body.analytics.topDestinations.map(item => [item.label, item.value]));
+    assert.equal(destinations.size, 6);
+    assert.equal(destinations.get('Luxor'), 5);
+    assert.equal(destinations.get('Karnak Temple Complex'), 3);
+    assert.equal(destinations.get('Cairo'), 2);
+    assert.equal(destinations.get('aaaaa'), 1);
+    assert.equal(destinations.get('mohamed ali'), 1);
+    assert.equal(destinations.get('Unknown destination'), 1);
 });
 
 test('admin analytics reports database errors instead of showing false zeroes', async t => {
