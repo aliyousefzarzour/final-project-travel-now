@@ -162,9 +162,19 @@ body.dark-mode .dashboard-card { background: #1a2a3e; }
     box-shadow: var(--shadow-soft);
 }
 
-.stat-card:hover {
+.stat-card[role="button"] {
+    cursor: pointer;
+}
+
+.stat-card[role="button"]:hover,
+.stat-card[role="button"]:focus-visible {
     border-color: var(--primary);
     transform: translateY(-5px);
+}
+
+.stat-card[role="button"]:focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 3px;
 }
 
 .stat-card i {
