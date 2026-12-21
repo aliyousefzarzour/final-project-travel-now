@@ -86,6 +86,34 @@ test('admin analytics includes every booked destination and groups known aliases
     assert.equal(destinations.get('Unknown destination'), 1);
 });
 
+test('admin analytics summary returns card totals without running chart queries', async t => {
+    patch(t, User, 'countDocuments', async () => 12);
+    patch(t, Company, 'countDocuments', async () => 3);
+    patch(t, Booking, 'countDocuments', async () => 13);
+    patch(t, Payment, 'aggregate', async () => [{ total: 4200 }]);
+    patch(t, Review, 'countDocuments', async () => 5);
+    patch(t, Feedback, 'countDocuments', async () => 2);
+    patch(t, Booking, 'aggregate', async () => {
+        throw new Error('Chart aggregation should not run for summary requests');
+    });
+    patch(t, Attraction, 'find', () => {
+        throw new Error('Attraction lookup should not run for summary requests');
+    });
+
+    const res = response();
+    await adminController.getAnalyticsSummary({}, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.analytics, {
+        totalUsers: 12,
+        totalCompanies: 3,
+        totalBookings: 13,
+        revenue: 4200,
+        totalReviews: 5,
+        totalFeedback: 2
+    });
+});
+
 test('admin analytics reports database errors instead of showing false zeroes', async t => {
     patch(t, User, 'countDocuments', async () => 0);
     patch(t, Company, 'countDocuments', async () => 0);

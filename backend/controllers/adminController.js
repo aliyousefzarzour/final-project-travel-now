@@ -112,149 +112,183 @@ function resolveDestinationLabel(value, attractionNames) {
         || String(value).trim().replace(/\s+/g, ' ');
 }
 
-// Analytics dashboard
-exports.getAnalytics = async (req, res) => {
-    try {
-        const now = new Date();
-        const currentMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-        const trendStart = new Date(Date.UTC(
-            currentMonthStart.getUTCFullYear(),
-            currentMonthStart.getUTCMonth() - 11,
-            1
-        ));
-        const months = Array.from({ length: 12 }, (_, index) => {
-            const date = new Date(Date.UTC(trendStart.getUTCFullYear(), trendStart.getUTCMonth() + index, 1));
-            const year = date.getUTCFullYear();
-            const month = date.getUTCMonth();
-            return {
-                key: `${year}-${String(month + 1).padStart(2, '0')}`,
-                label: `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][month]} ${String(year).slice(-2)}`
-            };
-        });
+function getAnalyticsPeriod(now) {
+    const currentMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const trendStart = new Date(Date.UTC(
+        currentMonthStart.getUTCFullYear(),
+        currentMonthStart.getUTCMonth() - 11,
+        1
+    ));
+    const months = Array.from({ length: 12 }, (_, index) => {
+        const date = new Date(Date.UTC(trendStart.getUTCFullYear(), trendStart.getUTCMonth() + index, 1));
+        const year = date.getUTCFullYear();
+        const month = date.getUTCMonth();
+        return {
+            key: `${year}-${String(month + 1).padStart(2, '0')}`,
+            label: `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][month]} ${String(year).slice(-2)}`
+        };
+    });
+    return { months, trendStart };
+}
 
-        const [
-            totalUsers, totalCompanies, totalBookings,
-            totalPayments, totalReviews, totalFeedback, monthlyBookings, destinationBookings,
-            knownAttractions
-        ] = await Promise.all([
-            User.countDocuments(),
-            Company.countDocuments(),
-            Booking.countDocuments(),
-            Payment.aggregate([
-                { $match: { status: 'succeeded' } },
-                { $group: { _id: null, total: { $sum: '$amount' } } }
-            ]),
-            Review.countDocuments(),
-            Feedback.countDocuments(),
-            Booking.aggregate([
-                { $match: { createdAt: { $gte: trendStart } } },
-                {
-                    $group: {
-                        _id: {
-                            $dateToString: {
-                                format: '%Y-%m',
-                                date: '$createdAt',
-                                timezone: 'UTC'
-                            }
-                        },
-                        bookings: { $sum: 1 }
-                    }
+async function getAnalyticsSummaryData() {
+    const [
+        totalUsers, totalCompanies, totalBookings,
+        totalPayments, totalReviews, totalFeedback
+    ] = await Promise.all([
+        User.countDocuments(),
+        Company.countDocuments(),
+        Booking.countDocuments(),
+        Payment.aggregate([
+            { $match: { status: 'succeeded' } },
+            { $group: { _id: null, total: { $sum: '$amount' } } }
+        ]),
+        Review.countDocuments(),
+        Feedback.countDocuments()
+    ]);
+
+    return {
+        totalUsers,
+        totalCompanies,
+        totalBookings,
+        revenue: totalPayments[0]?.total || 0,
+        totalReviews,
+        totalFeedback
+    };
+}
+
+async function getAnalyticsChartsData() {
+    const { months, trendStart } = getAnalyticsPeriod(new Date());
+    const [monthlyBookings, destinationBookings, knownAttractions] = await Promise.all([
+        Booking.aggregate([
+            { $match: { createdAt: { $gte: trendStart } } },
+            {
+                $group: {
+                    _id: {
+                        $dateToString: {
+                            format: '%Y-%m',
+                            date: '$createdAt',
+                            timezone: 'UTC'
+                        }
+                    },
+                    bookings: { $sum: 1 }
                 }
-            ]),
-            Booking.aggregate([
-                {
-                    $lookup: {
-                        from: Offer.collection.name,
-                        localField: 'offerId',
-                        foreignField: '_id',
-                        as: 'offer'
-                    }
-                },
-                {
-                    $lookup: {
-                        from: Attraction.collection.name,
-                        localField: 'attractionId',
-                        foreignField: '_id',
-                        as: 'attraction'
-                    }
-                },
-                {
-                    $lookup: {
-                        from: Post.collection.name,
-                        localField: 'proposalPostId',
-                        foreignField: '_id',
-                        as: 'post'
-                    }
-                },
-                {
-                    $project: {
-                        destination: {
-                            $switch: {
-                                branches: [
-                                    {
-                                        case: { $eq: ['$type', 'offer'] },
-                                        then: { $arrayElemAt: ['$offer.destination', 0] }
-                                    },
-                                    {
-                                        case: { $eq: ['$type', 'attraction'] },
-                                        then: {
-                                            $ifNull: [
-                                                { $arrayElemAt: ['$attraction.name', 0] },
-                                                { $arrayElemAt: ['$attraction.governorate', 0] }
-                                            ]
-                                        }
-                                    },
-                                    {
-                                        case: { $eq: ['$type', 'proposal'] },
-                                        then: { $arrayElemAt: ['$post.destination', 0] }
+            }
+        ]),
+        Booking.aggregate([
+            {
+                $lookup: {
+                    from: Offer.collection.name,
+                    localField: 'offerId',
+                    foreignField: '_id',
+                    as: 'offer'
+                }
+            },
+            {
+                $lookup: {
+                    from: Attraction.collection.name,
+                    localField: 'attractionId',
+                    foreignField: '_id',
+                    as: 'attraction'
+                }
+            },
+            {
+                $lookup: {
+                    from: Post.collection.name,
+                    localField: 'proposalPostId',
+                    foreignField: '_id',
+                    as: 'post'
+                }
+            },
+            {
+                $project: {
+                    destination: {
+                        $switch: {
+                            branches: [
+                                {
+                                    case: { $eq: ['$type', 'offer'] },
+                                    then: { $arrayElemAt: ['$offer.destination', 0] }
+                                },
+                                {
+                                    case: { $eq: ['$type', 'attraction'] },
+                                    then: {
+                                        $ifNull: [
+                                            { $arrayElemAt: ['$attraction.name', 0] },
+                                            { $arrayElemAt: ['$attraction.governorate', 0] }
+                                        ]
                                     }
-                                ],
-                                default: null
-                            }
+                                },
+                                {
+                                    case: { $eq: ['$type', 'proposal'] },
+                                    then: { $arrayElemAt: ['$post.destination', 0] }
+                                }
+                            ],
+                            default: null
                         }
                     }
-                },
-                { $group: { _id: '$destination', bookings: { $sum: 1 } } },
-                { $sort: { bookings: -1, _id: 1 } }
-            ]),
-            Attraction.find({ isActive: true }).select('name governorate').lean()
-        ]);
+                }
+            },
+            { $group: { _id: '$destination', bookings: { $sum: 1 } } },
+            { $sort: { bookings: -1, _id: 1 } }
+        ]),
+        Attraction.find({ isActive: true }).select('name governorate').lean()
+    ]);
 
-        const revenue = totalPayments[0]?.total || 0;
-        const monthlyBookingCounts = new Map(monthlyBookings.map(item => [item._id, item.bookings]));
-        const attractionNames = new Map();
-        for (const attraction of knownAttractions) {
-            const name = normalizeDestination(attraction.name);
-            if (name) attractionNames.set(name, attraction.name);
-        }
+    const monthlyBookingCounts = new Map(monthlyBookings.map(item => [item._id, item.bookings]));
+    const attractionNames = new Map();
+    for (const attraction of knownAttractions) {
+        const name = normalizeDestination(attraction.name);
+        if (name) attractionNames.set(name, attraction.name);
+    }
 
-        const destinationCounts = new Map();
-        for (const item of destinationBookings) {
-            const destination = resolveDestinationLabel(item._id, attractionNames);
-            const bookingCount = Number(item.bookings) || 0;
-            destinationCounts.set(destination, (destinationCounts.get(destination) || 0) + bookingCount);
-        }
-        const topDestinations = [...destinationCounts.entries()]
-            .map(([label, value]) => ({ label, value }))
-            .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label));
+    const destinationCounts = new Map();
+    for (const item of destinationBookings) {
+        const destination = resolveDestinationLabel(item._id, attractionNames);
+        const bookingCount = Number(item.bookings) || 0;
+        destinationCounts.set(destination, (destinationCounts.get(destination) || 0) + bookingCount);
+    }
+    const topDestinations = [...destinationCounts.entries()]
+        .map(([label, value]) => ({ label, value }))
+        .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label));
 
-        res.json({
-            analytics: {
-                totalUsers,
-                totalCompanies,
-                totalBookings,
-                revenue,
-                totalReviews,
-                totalFeedback,
-                bookingsTrend: {
-                    labels: months.map(month => month.label),
-                    values: months.map(month => monthlyBookingCounts.get(month.key) || 0)
-                },
-                topDestinations
-            }
-        });
+    return {
+        bookingsTrend: {
+            labels: months.map(month => month.label),
+            values: months.map(month => monthlyBookingCounts.get(month.key) || 0)
+        },
+        topDestinations
+    };
+}
+
+function respondWithAnalyticsError(res, error) {
+    res.status(500).json({ message: 'Unable to load analytics', error: error.message });
+}
+
+exports.getAnalyticsSummary = async (req, res) => {
+    try {
+        res.json({ analytics: await getAnalyticsSummaryData() });
     } catch (err) {
-        res.status(500).json({ message: 'Unable to load analytics', error: err.message });
+        respondWithAnalyticsError(res, err);
+    }
+};
+
+exports.getAnalyticsCharts = async (req, res) => {
+    try {
+        res.json({ analytics: await getAnalyticsChartsData() });
+    } catch (err) {
+        respondWithAnalyticsError(res, err);
+    }
+};
+
+exports.getAnalytics = async (req, res) => {
+    try {
+        const [summary, charts] = await Promise.all([
+            getAnalyticsSummaryData(),
+            getAnalyticsChartsData()
+        ]);
+        res.json({ analytics: { ...summary, ...charts } });
+    } catch (err) {
+        respondWithAnalyticsError(res, err);
     }
 };
 

@@ -677,15 +677,23 @@
         destinationsChart.update();
     }
 
-    async function loadAnalytics() {
+    async function loadAnalyticsSummary() {
         try {
-            const data = await fetchJson('../api/admin/analytics');
+            const data = await fetchJson('../api/admin/analytics/summary');
             const analytics = data.analytics || {};
             setCount('total-users-count', analytics.totalUsers ?? 0);
             setCount('total-companies-count', analytics.totalCompanies ?? 0);
             setCount('total-bookings-count', analytics.totalBookings ?? 0);
             setCount('total-revenue-count', Number(analytics.revenue || 0).toLocaleString());
-            renderAnalyticsCharts(analytics);
+        } catch (error) {
+            showToast(error.message, 'error');
+        }
+    }
+
+    async function loadAnalyticsCharts() {
+        try {
+            const data = await fetchJson('../api/admin/analytics/charts');
+            renderAnalyticsCharts(data.analytics || {});
         } catch (error) {
             document.getElementById('bookings-chart-empty').textContent = 'Unable to load booking analytics.';
             document.getElementById('destinations-chart-empty').textContent = 'Unable to load destination analytics.';
@@ -844,7 +852,7 @@
             });
             showToast(`Company successfully ${action}d!`, 'success');
             loadCompanies();
-            loadAnalytics();
+            loadAnalyticsSummary();
         } catch (error) {
             showToast(error.message, 'error');
         }
@@ -1952,7 +1960,8 @@
     initAdminChatSocket();
     setInterval(() => { if (document.getElementById('section-chats')?.style.display !== 'none') loadChatList(); }, 15000);
 
-    loadAnalytics();
+    loadAnalyticsSummary();
+    loadAnalyticsCharts();
     </script>
 </body>
 </html>
