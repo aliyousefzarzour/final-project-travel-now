@@ -1,0 +1,87 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const User = require('../models/User');
+const Company = require('../models/Company');
+const Booking = require('../models/Booking');
+const Payment = require('../models/Payment');
+const Review = require('../models/Review');
+const Feedback = require('../models/Feedback');
+const Offer = require('../models/Offer');
+const Attraction = require('../models/Attraction');
+const Post = require('../models/Post');
+const adminController = require('../controllers/adminController');
+
+function patch(t, target, property, replacement) {
+    const original = target[property];
+    target[property] = replacement;
+    t.after(() => { target[property] = original; });
+}
+
+function response() {
+    return {
+        statusCode: 200,
+        body: null,
+        status(code) {
+            this.statusCode = code;
+            return this;
+        },
+        json(body) {
+            this.body = body;
+            return this;
+        }
+    };
+}
+
+test('admin analytics returns database-backed booking trend and top destinations', async t => {
+    patch(t, User, 'countDocuments', async () => 12);
+    patch(t, Company, 'countDocuments', async () => 3);
+    patch(t, Booking, 'countDocuments', async () => 9);
+    patch(t, Payment, 'aggregate', async () => [{ total: 4200 }]);
+    patch(t, Review, 'countDocuments', async () => 5);
+    patch(t, Feedback, 'countDocuments', async () => 2);
+
+    const now = new Date();
+    const currentMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    patch(t, Booking, 'aggregate', async pipeline => {
+        if (pipeline.some(stage => stage.$lookup)) {
+            const lookups = pipeline.filter(stage => stage.$lookup).map(stage => stage.$lookup.from);
+            assert.deepEqual(lookups, [Offer.collection.name, Attraction.collection.name, Post.collection.name]);
+            return [{ _id: 'Luxor', bookings: 4 }, { _id: 'Cairo', bookings: 2 }];
+        }
+        return [{ _id: currentMonth, bookings: 3 }];
+    });
+
+    const res = response();
+    await adminController.getAnalytics({}, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.analytics.totalUsers, 12);
+    assert.equal(res.body.analytics.totalCompanies, 3);
+    assert.equal(res.body.analytics.totalBookings, 9);
+    assert.equal(res.body.analytics.revenue, 4200);
+    assert.equal(res.body.analytics.bookingsTrend.labels.length, 12);
+    assert.equal(res.body.analytics.bookingsTrend.values.length, 12);
+    assert.equal(res.body.analytics.bookingsTrend.values[11], 3);
+    assert.deepEqual(res.body.analytics.topDestinations, [
+        { label: 'Luxor', value: 4 },
+        { label: 'Cairo', value: 2 }
+    ]);
+});
+
+test('admin analytics reports database errors instead of showing false zeroes', async t => {
+    patch(t, User, 'countDocuments', async () => 0);
+    patch(t, Company, 'countDocuments', async () => 0);
+    patch(t, Booking, 'countDocuments', async () => 0);
+    patch(t, Payment, 'aggregate', async () => []);
+    patch(t, Review, 'countDocuments', async () => 0);
+    patch(t, Feedback, 'countDocuments', async () => 0);
+    patch(t, Booking, 'aggregate', async () => {
+        throw new Error('Database unavailable');
+    });
+
+    const res = response();
+    await adminController.getAnalytics({}, res);
+
+    assert.equal(res.statusCode, 500);
+    assert.equal(res.body.message, 'Unable to load analytics');
+});

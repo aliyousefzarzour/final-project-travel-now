@@ -97,13 +97,15 @@
                     <div class="col-lg-8">
                         <div class="dashboard-card">
                             <h5>Bookings Trend</h5>
-                            <canvas id="bookingsChart" height="100"></canvas>
+                            <p id="bookings-chart-empty" class="text-muted text-center py-5 mb-0" role="status">Loading booking analytics...</p>
+                            <canvas id="bookingsChart" height="100" class="d-none"></canvas>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="dashboard-card">
                             <h5>Top Destinations</h5>
-                            <canvas id="destinationsChart"></canvas>
+                            <p id="destinations-chart-empty" class="text-muted text-center py-5 mb-0" role="status">Loading destination analytics...</p>
+                            <canvas id="destinationsChart" class="d-none"></canvas>
                         </div>
                     </div>
                 </div>
@@ -602,32 +604,65 @@
     });
 
     // ===== CHARTS =====
-    new Chart(document.getElementById('bookingsChart'), {
+    const bookingsChart = new Chart(document.getElementById('bookingsChart'), {
         type: 'line',
         data: {
-            labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+            labels: [],
             datasets: [{
                 label: 'Bookings',
-                data: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                data: [],
                 borderColor: '#d4af37',
                 backgroundColor: 'rgba(212,175,55,0.2)',
                 fill: true,
                 tension: 0.4
             }]
         },
-        options: { responsive: true, plugins: { legend: { display: false } } }
-    });
-
-    new Chart(document.getElementById('destinationsChart'), {
-        type: 'doughnut',
-        data: {
-            labels: ['No data'],
-            datasets: [{
-                data: [1],
-                backgroundColor: ['#d4af37']
-            }]
+        options: {
+            responsive: true,
+            plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
         }
     });
+
+    const destinationsChart = new Chart(document.getElementById('destinationsChart'), {
+        type: 'doughnut',
+        data: {
+            labels: [],
+            datasets: [{
+                data: [],
+                backgroundColor: ['#d4af37', '#1a3a5c', '#28a745', '#17a2b8', '#fd7e14']
+            }]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+    });
+
+    function renderAnalyticsCharts(analytics) {
+        const trend = analytics.bookingsTrend || {};
+        const trendLabels = Array.isArray(trend.labels) ? trend.labels : [];
+        const trendValues = Array.isArray(trend.values) ? trend.values.map(value => Number(value) || 0) : [];
+        const hasBookingTrend = trendValues.some(value => value > 0);
+        const bookingsCanvas = document.getElementById('bookingsChart');
+        const bookingsEmpty = document.getElementById('bookings-chart-empty');
+        bookingsChart.data.labels = trendLabels;
+        bookingsChart.data.datasets[0].data = trendValues;
+        bookingsCanvas.classList.toggle('d-none', !hasBookingTrend);
+        bookingsEmpty.classList.toggle('d-none', hasBookingTrend);
+        bookingsEmpty.textContent = 'No bookings recorded in the last 12 months.';
+        if (hasBookingTrend) bookingsChart.resize();
+        bookingsChart.update();
+
+        const destinations = Array.isArray(analytics.topDestinations) ? analytics.topDestinations : [];
+        const hasDestinations = destinations.length > 0;
+        const destinationsCanvas = document.getElementById('destinationsChart');
+        const destinationsEmpty = document.getElementById('destinations-chart-empty');
+        destinationsChart.data.labels = destinations.map(item => item.label);
+        destinationsChart.data.datasets[0].data = destinations.map(item => Number(item.value) || 0);
+        destinationsCanvas.classList.toggle('d-none', !hasDestinations);
+        destinationsEmpty.classList.toggle('d-none', hasDestinations);
+        destinationsEmpty.textContent = 'No destination bookings recorded yet.';
+        if (hasDestinations) destinationsChart.resize();
+        destinationsChart.update();
+    }
 
     async function loadAnalytics() {
         try {
@@ -637,7 +672,10 @@
             setCount('total-companies-count', analytics.totalCompanies ?? 0);
             setCount('total-bookings-count', analytics.totalBookings ?? 0);
             setCount('total-revenue-count', Number(analytics.revenue || 0).toLocaleString());
+            renderAnalyticsCharts(analytics);
         } catch (error) {
+            document.getElementById('bookings-chart-empty').textContent = 'Unable to load booking analytics.';
+            document.getElementById('destinations-chart-empty').textContent = 'Unable to load destination analytics.';
             showToast(error.message, 'error');
         }
     }
