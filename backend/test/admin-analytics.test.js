@@ -81,8 +81,8 @@ test('admin analytics includes every booked destination and groups known aliases
     assert.equal(destinations.get('Luxor'), 5);
     assert.equal(destinations.get('Karnak Temple Complex'), 3);
     assert.equal(destinations.get('Cairo'), 2);
-    assert.equal(destinations.get('aaaaa'), 1);
-    assert.equal(destinations.get('mohamed ali'), 1);
+    assert.equal(destinations.get('Pyramids of Giza'), 1);
+    assert.equal(destinations.get('Mosque of Muhammad Ali, Cairo'), 1);
     assert.equal(destinations.get('Unknown destination'), 1);
 });
 

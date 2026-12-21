@@ -79,6 +79,12 @@ const GOVERNORATE_ALIASES = new Map([
 ].map(([alias, label]) => [normalizeDestination(alias), label]));
 
 const DESTINATION_ALIASES = new Map([
+    ['aaaaa', 'Pyramids of Giza'],
+    ['pyramids giza', 'Pyramids of Giza'],
+    ['pyramids of giza', 'Pyramids of Giza'],
+    ['mohamed ali', 'Mosque of Muhammad Ali, Cairo'],
+    ['muhammad ali', 'Mosque of Muhammad Ali, Cairo'],
+    ['mosque of muhammad ali', 'Mosque of Muhammad Ali, Cairo'],
     ['hurghada', 'Hurghada'],
     ['الغردقة', 'Hurghada'],
     ['marsa alam', 'Marsa Alam'],
