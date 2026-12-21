@@ -34,7 +34,7 @@ function response() {
 
 test('admin analytics includes every booked destination and groups known aliases', async t => {
     patch(t, User, 'countDocuments', async () => 12);
-    patch(t, Company, 'countDocuments', async () => 3);
+    patch(t, Company, 'countDocuments', async filter => filter?.status === 'pending' ? 2 : 3);
     patch(t, Booking, 'countDocuments', async () => 13);
     patch(t, Payment, 'aggregate', async () => [{ total: 4200 }]);
     patch(t, Review, 'countDocuments', async () => 5);
@@ -71,6 +71,7 @@ test('admin analytics includes every booked destination and groups known aliases
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.analytics.totalUsers, 12);
     assert.equal(res.body.analytics.totalCompanies, 3);
+    assert.equal(res.body.analytics.pendingCompanyApplications, 2);
     assert.equal(res.body.analytics.totalBookings, 13);
     assert.equal(res.body.analytics.revenue, 4200);
     assert.equal(res.body.analytics.bookingsTrend.labels.length, 12);
@@ -88,7 +89,7 @@ test('admin analytics includes every booked destination and groups known aliases
 
 test('admin analytics summary returns card totals without running chart queries', async t => {
     patch(t, User, 'countDocuments', async () => 12);
-    patch(t, Company, 'countDocuments', async () => 3);
+    patch(t, Company, 'countDocuments', async filter => filter?.status === 'pending' ? 2 : 3);
     patch(t, Booking, 'countDocuments', async () => 13);
     patch(t, Payment, 'aggregate', async () => [{ total: 4200 }]);
     patch(t, Review, 'countDocuments', async () => 5);
@@ -107,6 +108,7 @@ test('admin analytics summary returns card totals without running chart queries'
     assert.deepEqual(res.body.analytics, {
         totalUsers: 12,
         totalCompanies: 3,
+        pendingCompanyApplications: 2,
         totalBookings: 13,
         revenue: 4200,
         totalReviews: 5,

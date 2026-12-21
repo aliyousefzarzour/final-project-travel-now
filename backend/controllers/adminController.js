@@ -133,11 +133,12 @@ function getAnalyticsPeriod(now) {
 
 async function getAnalyticsSummaryData() {
     const [
-        totalUsers, totalCompanies, totalBookings,
+        totalUsers, totalCompanies, pendingCompanyApplications, totalBookings,
         totalPayments, totalReviews, totalFeedback
     ] = await Promise.all([
         User.countDocuments(),
         Company.countDocuments(),
+        Company.countDocuments({ status: 'pending' }),
         Booking.countDocuments(),
         Payment.aggregate([
             { $match: { status: 'succeeded' } },
@@ -150,6 +151,7 @@ async function getAnalyticsSummaryData() {
     return {
         totalUsers,
         totalCompanies,
+        pendingCompanyApplications,
         totalBookings,
         revenue: totalPayments[0]?.total || 0,
         totalReviews,

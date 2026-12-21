@@ -83,7 +83,7 @@
                         <div class="stat-card" data-section="users" role="button" tabindex="0"><i class="fas fa-users"></i><h3 id="total-users-count">0</h3><p>Total Users</p></div>
                     </div>
                     <div class="col-md-3 col-6">
-                        <div class="stat-card" data-section="companies" role="button" tabindex="0"><i class="fas fa-building"></i><h3 id="total-companies-count">0</h3><p>Companies</p></div>
+                        <div class="stat-card" data-section="companies" role="button" tabindex="0"><i class="fas fa-building"></i><h3 id="total-companies-count">0</h3><p>Pending Company Applications</p></div>
                     </div>
                     <div class="col-md-3 col-6">
                         <div class="stat-card" data-section="bookings" role="button" tabindex="0"><i class="fas fa-calendar-check"></i><h3 id="total-bookings-count">0</h3><p>Bookings</p></div>
@@ -682,7 +682,7 @@
             const data = await fetchJson('../api/admin/analytics/summary');
             const analytics = data.analytics || {};
             setCount('total-users-count', analytics.totalUsers ?? 0);
-            setCount('total-companies-count', analytics.totalCompanies ?? 0);
+            setCount('total-companies-count', analytics.pendingCompanyApplications ?? 0);
             setCount('total-bookings-count', analytics.totalBookings ?? 0);
             setCount('total-revenue-count', Number(analytics.revenue || 0).toLocaleString());
         } catch (error) {
