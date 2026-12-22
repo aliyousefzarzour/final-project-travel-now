@@ -232,4 +232,53 @@ describe('airline approval and login flow (isolated local MongoDB)', { concurren
         assert.equal(await User.countDocuments({ email: `other_${suffix}@example.com` }), 0);
         assert.equal(await Airline.countDocuments({ iataCode: fields.iataCode }), 1);
     });
+
+    it('allows an admin to recover an approved orphaned airline account', async () => {
+        const suffix = crypto.randomBytes(6).toString('hex');
+        const email = `orphan_${suffix}@example.com`;
+        const iataCode = `R${suffix.slice(0, 2).toUpperCase()}`;
+        const airline = await Airline.create({
+            airlineName: `Orphan Airline ${suffix}`,
+            ownerName: 'Orphan Owner',
+            email,
+            phone: '+201000000000',
+            whatsapp: '+201000000000',
+            address: 'Cairo',
+            iataCode,
+            icaoCode: `R${suffix.slice(0, 3).toUpperCase()}`,
+            commercialReg: 'CR-TEST',
+            civilAviationLicense: 'CA-TEST',
+            taxCard: 'TAX-TEST',
+            description: 'Orphan recovery test',
+            status: 'approved',
+            verified: true,
+            isActive: true
+        });
+
+        const adminToken = jwt.sign(
+            { id: new mongoose.Types.ObjectId().toString(), email: 'admin@example.com', role: 'admin' },
+            config.JWT_SECRET
+        );
+        await request(app)
+            .post(`/api/airlines/${airline._id}/recover`)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .send({ password: `Recovered!${suffix}` })
+            .expect(200);
+
+        const user = await User.findOne({ email }).select('+password');
+        assert.ok(user);
+        assert.equal(user.role, 'airline');
+        assert.equal(user.isActive, true);
+        assert.equal(user.isEmailVerified, true);
+        assert.equal(await user.comparePassword(`Recovered!${suffix}`), true);
+        const updatedAirline = await Airline.findById(airline._id);
+        assert.equal(String(updatedAirline.userId), String(user._id));
+        assert.equal(updatedAirline.status, 'approved');
+
+        const login = await post('auth/login', {
+            email,
+            password: `Recovered!${suffix}`
+        }).expect(200);
+        assert.equal(login.body.user.role, 'airline');
+    });
 });

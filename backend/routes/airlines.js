@@ -8,6 +8,7 @@ router.get('/', controller.getApproved);
 router.get('/flights/search', controller.searchFlights);
 router.get('/pending', authMiddleware, requireRole('admin'), controller.getPending);
 router.get('/status', controller.getStatus);
+router.post('/:id/recover', authMiddleware, requireRole('admin'), controller.recoverApprovedAccount);
 
 router.post('/register', upload.fields([
     { name: 'logo', maxCount: 1 },

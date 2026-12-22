@@ -215,6 +215,69 @@ exports.reject = async (req, res) => {
     }
 };
 
+exports.recoverApprovedAccount = async (req, res) => {
+    const password = String(req.body.password || '');
+    if (password.length < 8) {
+        return res.status(400).json({ message: 'A password of at least 8 characters is required' });
+    }
+
+    try {
+        const airline = await Airline.findById(req.params.id);
+        if (!airline) return res.status(404).json({ message: 'Airline not found' });
+        if (airline.status !== 'approved') {
+            return res.status(409).json({ message: 'Only approved airline accounts can be recovered' });
+        }
+
+        let user = airline.userId ? await User.findById(airline.userId).select('+password') : null;
+        if (!user) {
+            user = await User.findOne({ email: airline.email }).select('+password');
+        }
+        if (user) {
+            if (user.role !== 'airline') {
+                return res.status(409).json({ message: 'The existing account has a conflicting role' });
+            }
+            user.password = password;
+        } else {
+            user = new User({
+                fullName: airline.ownerName,
+                username: `airline-${String(airline.iataCode).toLowerCase()}-${Date.now().toString().slice(-6)}`,
+                email: airline.email,
+                country: airline.country || 'Egypt',
+                phone: airline.phone,
+                password,
+                authProvider: 'local',
+                role: 'airline',
+                isActive: true,
+                isEmailVerified: true
+            });
+        }
+
+        user.role = 'airline';
+        user.isActive = true;
+        user.isEmailVerified = true;
+        await user.save();
+        airline.userId = user._id;
+        airline.verified = true;
+        airline.isActive = true;
+        airline.rejectionReason = '';
+        await airline.save();
+
+        return res.json({
+            message: 'Airline account recovered',
+            account: {
+                email: user.email,
+                role: user.role,
+                isActive: user.isActive
+            }
+        });
+    } catch (error) {
+        console.error('[Airline Recover] Failed:', error.message);
+        return res.status(error.code === 11000 ? 409 : 500).json({
+            message: error.code === 11000 ? 'Account or username conflict' : 'Unable to recover airline account'
+        });
+    }
+};
+
 async function getOwnAirline(userId) {
     return Airline.findOne({ userId, status: 'approved' }).catch(() => null);
 }
