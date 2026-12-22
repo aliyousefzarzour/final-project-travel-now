@@ -17,7 +17,7 @@ const userSchema = new mongoose.Schema({
     profilePicture: { type: String, default: null },
     googleId:  { type: String, sparse: true },                 // removed unique
     authProvider: { type: String, enum: ['local','google'], default: 'local' },
-    role:      { type: String, enum: ['tourist','company','admin'], default: 'tourist' },
+    role:      { type: String, enum: ['tourist','company','airline','admin'], default: 'tourist' },
     isActive:  { type: Boolean, default: true },
     isBanned:  { type: Boolean, default: false },
     isEmailVerified: { type: Boolean, default: false },

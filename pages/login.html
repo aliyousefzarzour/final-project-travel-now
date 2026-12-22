@@ -224,6 +224,18 @@
                                 showVerifyEmailPrompt(data.email || email);
                                 return;
                             }
+                            if (data.status === 'pending') {
+                                if (data.airlineName) {
+                                    window.location.href = `airline-waiting.html?email=${encodeURIComponent(email)}`;
+                                    return;
+                                }
+                                window.location.href = `company-waiting.html?email=${encodeURIComponent(email)}`;
+                                return;
+                            }
+                            if (data.status === 'rejected') {
+                                showToast(data.reason || data.message || 'Application not approved', 'error');
+                                return;
+                            }
                             showToast(data.message || 'Login failed', 'error');
                             return;
                         }
@@ -236,6 +248,7 @@
                             const role = data.user?.role || 'tourist';
                             if (role === 'admin') window.location.href = '../admin/admin.html';
                             else if (role === 'company') window.location.href = 'company-dashboard.html';
+                            else if (role === 'airline') window.location.href = 'airline-dashboard.html';
                             else window.location.href = 'dashboard.html';
                         }, 800);
                     } catch (err) {
@@ -332,6 +345,7 @@
                 setTimeout(() => {
                     const role = data.user?.role || 'tourist';
                     if (role === 'company') window.location.href = 'company-dashboard.html';
+                    else if (role === 'airline') window.location.href = 'airline-dashboard.html';
                     else window.location.href = 'dashboard.html';
                 }, 1200);
             } catch (err) {

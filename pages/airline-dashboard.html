@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Airline Dashboard - TravelNow</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="../assets/css/dashboard.css">
+</head>
+<body>
+    <div class="dashboard-wrapper">
+        <aside class="sidebar"><div class="sidebar-header"><h3>AIRLINE DASHBOARD</h3></div><ul class="sidebar-menu">
+            <li><a href="#" class="active"><i class="fas fa-plane"></i> My Flights</a></li>
+            <li><a href="javascript:void(0)" onclick="logout()"><i class="fas fa-sign-out-alt"></i> Logout</a></li>
+        </ul></aside>
+        <main class="main-content"><div class="top-bar"><h2>Flights</h2></div>
+            <div class="dashboard-card">
+                <div class="d-flex justify-content-between align-items-center mb-3"><h4 id="airline-name">My Airline</h4><button class="btn btn-gold" data-bs-toggle="modal" data-bs-target="#flightModal">Add Flight</button></div>
+                <div class="table-responsive"><table class="data-table w-100"><thead><tr><th>Flight</th><th>Route</th><th>Departure</th><th>Arrival</th><th>Seats</th><th>Price</th><th>Status</th><th>Action</th></tr></thead><tbody id="flights-tbody"></tbody></table></div>
+            </div>
+        </main>
+    </div>
+    <div class="modal fade" id="flightModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content" style="color:#fff;background:#0a1d2e">
+        <div class="modal-header"><h5>Add Flight</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body"><form id="flight-form" class="row g-3">
+            <div class="col-md-6"><label class="form-label">Flight Number</label><input class="form-control" name="flightNumber" placeholder="MS123" required></div>
+            <div class="col-md-6"><label class="form-label">Available Seats</label><input type="number" class="form-control" name="availableSeats" min="0" required></div>
+            <div class="col-md-6"><label class="form-label">Departure Airport</label><input class="form-control" name="departureAirport" placeholder="CAI" required></div>
+            <div class="col-md-6"><label class="form-label">Arrival Airport</label><input class="form-control" name="arrivalAirport" placeholder="DXB" required></div>
+            <div class="col-md-6"><label class="form-label">Departure Date</label><input type="datetime-local" class="form-control" name="departureDate" required></div>
+            <div class="col-md-6"><label class="form-label">Arrival Date</label><input type="datetime-local" class="form-control" name="arrivalDate" required></div>
+            <div class="col-md-6"><label class="form-label">Price</label><input type="number" class="form-control" name="price" min="0" required></div>
+            <div class="col-md-6"><label class="form-label">Currency</label><select class="form-select" name="currency"><option>EGP</option><option>USD</option></select></div>
+            <button type="submit" class="btn btn-gold w-100">Save Flight</button>
+        </form></div>
+    </div></div></div>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../assets/js/auth.js"></script>
+    <script>
+    requireAuth();
+    const user = Storage.get('travelnow-user');
+    if (user?.role !== 'airline') window.location.href = 'login.html';
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${Storage.getToken()}` };
+    async function loadFlights() {
+        try {
+            const response = await fetch(API_BASE + '/airlines/flights/my', { headers });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Unable to load flights');
+            document.getElementById('airline-name').textContent = data.airline.airlineName;
+            document.getElementById('flights-tbody').innerHTML = (data.flights || []).length
+                ? data.flights.map(flight => `<tr><td>${flight.flightNumber}</td><td>${flight.departureAirport} → ${flight.arrivalAirport}</td><td>${new Date(flight.departureDate).toLocaleString()}</td><td>${new Date(flight.arrivalDate).toLocaleString()}</td><td>${flight.availableSeats}</td><td>${flight.price} ${flight.currency}</td><td>${flight.status}</td><td><button class="btn btn-danger btn-sm" onclick="deleteFlight('${flight._id}')">Delete</button></td></tr>`).join('')
+                : '<tr><td colspan="8" class="text-center">No flights yet</td></tr>';
+        } catch (error) { showToast(error.message, 'error'); }
+    }
+    document.getElementById('flight-form').addEventListener('submit', async event => {
+        event.preventDefault();
+        const payload = Object.fromEntries(new FormData(event.currentTarget));
+        payload.availableSeats = Number(payload.availableSeats);
+        payload.price = Number(payload.price);
+        try {
+            const response = await fetch(API_BASE + '/airlines/flights', { method: 'POST', headers, body: JSON.stringify(payload) });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Unable to add flight');
+            bootstrap.Modal.getInstance(document.getElementById('flightModal')).hide();
+            event.currentTarget.reset();
+            await loadFlights();
+            showToast('Flight added', 'success');
+        } catch (error) { showToast(error.message, 'error'); }
+    });
+    async function deleteFlight(id) {
+        if (!confirm('Delete this flight?')) return;
+        await fetch(API_BASE + `/airlines/flights/${id}`, { method: 'DELETE', headers }).catch(() => {});
+        loadFlights();
+    }
+    loadFlights();
+    </script>
+</body>
+</html>

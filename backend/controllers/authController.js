@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const config = require('../config');
 const User = require('../models/User');
 const Company = require('../models/Company');
+const Airline = require('../models/Airline');
 const PasswordResetOtp = require('../models/PasswordResetOtp');
 const WhatsAppOtp = require('../models/WhatsAppOtp');
 const EmailVerificationToken = require('../models/EmailVerificationToken');
@@ -249,6 +250,28 @@ exports.login = async (req, res) => {
             }
             if (!user.isActive && company) {
                 return res.status(403).json({ message: 'Company account is not active' });
+            }
+        }
+
+        if (user.role === 'airline') {
+            const airline = await Airline.findOne({ email: user.email }).catch(() => null);
+            if (airline && airline.status === 'pending') {
+                return res.status(403).json({
+                    message: 'Your airline application is still under review.',
+                    status: 'pending',
+                    airlineName: airline.airlineName
+                });
+            }
+            if (airline && (airline.status === 'rejected' || airline.status === 'blocked')) {
+                return res.status(403).json({
+                    message: 'Your airline application was not approved.',
+                    status: 'rejected',
+                    airlineName: airline.airlineName,
+                    reason: airline.rejectionReason || 'Application not approved'
+                });
+            }
+            if (!user.isActive && airline) {
+                return res.status(403).json({ message: 'Airline account is not active' });
             }
         }
 

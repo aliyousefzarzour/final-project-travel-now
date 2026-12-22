@@ -74,6 +74,7 @@ app.use('/api/', limiter);
 app.use('/api/auth', authLimiter, require('./routes/auth'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/companies', require('./routes/companies'));
+app.use('/api/airlines', require('./routes/airlines'));
 app.use('/api/attractions', require('./routes/attractions'));
 app.use('/api/bookings', require('./routes/bookings'));
 app.use('/api/offers', require('./routes/offers'));

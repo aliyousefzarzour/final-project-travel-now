@@ -117,6 +117,8 @@ function selectUserType(type) {
         window.location.href = 'login.html?type=tourist';
     } else if (type === 'company') {
         window.location.href = 'company-register.html';
+    } else if (type === 'airline') {
+        window.location.href = 'airline-register.html';
     }
 }
 
@@ -206,6 +208,7 @@ async function handleLogin(e) {
                 const role = data.user.role;
                 if (role === 'admin') window.location.href = '../admin/admin.html';
                 else if (role === 'company') window.location.href = '../pages/company-dashboard.html';
+                else if (role === 'airline') window.location.href = '../pages/airline-dashboard.html';
                 else window.location.href = '../pages/dashboard.html';
             }, 900);
         } else {
@@ -245,6 +248,7 @@ async function handleGoogleLogin(response) {
                 const role = data.user.role || 'tourist';
                 if (role === 'admin') window.location.href = '../admin/admin.html';
                 else if (role === 'company') window.location.href = '../pages/company-dashboard.html';
+                else if (role === 'airline') window.location.href = '../pages/airline-dashboard.html';
                 else window.location.href = '../pages/dashboard.html';
             }, 900);
             return;
@@ -477,6 +481,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 loginNavBtn.href = 'admin/admin.html';
             } else if (user.role === 'company') {
                 loginNavBtn.href = 'pages/company-dashboard.html';
+            } else if (user.role === 'airline') {
+                loginNavBtn.href = 'pages/airline-dashboard.html';
             } else {
                 loginNavBtn.href = 'pages/dashboard.html';
             }
@@ -493,6 +499,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 heroLoginBtn.href = 'admin/admin.html';
             } else if (user.role === 'company') {
                 heroLoginBtn.href = 'pages/company-dashboard.html';
+            } else if (user.role === 'airline') {
+                heroLoginBtn.href = 'pages/airline-dashboard.html';
             } else {
                 heroLoginBtn.href = 'pages/dashboard.html';
             }

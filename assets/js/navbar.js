@@ -328,6 +328,8 @@
         if (user) {
             const profilePath = user.role === 'company'
                 ? `${pages}company-dashboard.html`
+                : user.role === 'airline'
+                    ? `${pages}airline-dashboard.html`
                 : user.role === 'admin'
                     ? '../admin/admin.html'
                     : `${pages}dashboard.html`;

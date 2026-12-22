@@ -56,6 +56,7 @@
             <ul class="sidebar-menu">
                 <li><a href="#" class="active" data-section="dashboard"><i class="fas fa-chart-line"></i> Analytics</a></li>
                 <li><a href="#" data-section="companies"><i class="fas fa-building"></i> Companies <span id="pending-badge" style="display:none;background:#ff4d4d;color:#fff;border-radius:50%;font-size:0.65rem;padding:1px 6px;font-weight:700;margin-left:4px;"></span></a></li>
+                <li><a href="#" data-section="airlines"><i class="fas fa-plane"></i> Airlines <span id="pending-airlines-badge" style="display:none;background:#ff4d4d;color:#fff;border-radius:50%;font-size:0.65rem;padding:1px 6px;font-weight:700;margin-left:4px;"></span></a></li>
                 <li><a href="#" data-section="users"><i class="fas fa-users"></i> Users</a></li>
                 <li><a href="#" data-section="attractions"><i class="fas fa-landmark"></i> Attractions</a></li>
                 <li><a href="#" data-section="bookings"><i class="fas fa-calendar-check"></i> Bookings</a></li>
@@ -119,6 +120,16 @@
                             <tr><th>Company</th><th>Owner</th><th>Email</th><th>Experience</th><th>Status</th><th>Actions</th></tr>
                         </thead>
                         <tbody id="companies-tbody"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="section-airlines" class="admin-section" style="display:none;">
+                <div class="dashboard-card">
+                    <h4>Airline Verification Requests</h4>
+                    <table class="data-table">
+                        <thead><tr><th>Airline</th><th>Owner</th><th>Email</th><th>IATA / ICAO</th><th>Status</th><th>Actions</th></tr></thead>
+                        <tbody id="airlines-tbody"></tbody>
                     </table>
                 </div>
             </section>
@@ -592,6 +603,7 @@
 
             // Load data when switching sections
             if (section === 'companies')   loadCompanies();
+            if (section === 'airlines')    loadAirlines();
             if (section === 'users')       loadUsers();
             if (section === 'attractions') loadAttractions();
             if (section === 'bookings')    loadBookings();
@@ -766,6 +778,57 @@
                 : emptyRow(6, '✅ No pending companies — all verified');
         } catch (error) {
             document.getElementById('companies-tbody').innerHTML = emptyRow(6, error.message);
+        }
+    }
+
+    async function loadAirlines() {
+        try {
+            const data = await fetchJson('../api/airlines/pending');
+            const airlines = data.airlines || [];
+            const badge = document.getElementById('pending-airlines-badge');
+            if (badge) {
+                badge.textContent = airlines.length || '';
+                badge.style.display = airlines.length ? 'inline' : 'none';
+            }
+            document.getElementById('airlines-tbody').innerHTML = airlines.length
+                ? airlines.map(airline => `
+                    <tr>
+                        <td><strong style="color:#d4af37">${airline.airlineName}</strong></td>
+                        <td>${airline.ownerName}</td>
+                        <td>${airline.email}<br><small class="text-muted">${airline.phone || ''}</small></td>
+                        <td>${airline.iataCode || '-'} / ${airline.icaoCode || '-'}</td>
+                        <td><span class="badge badge-warning">${airline.status}</span></td>
+                        <td>
+                            <button class="btn btn-success btn-sm" onclick="verifyAirline('${airline._id}', 'approve')">Approve</button>
+                            <button class="btn btn-danger btn-sm ms-1" onclick="verifyAirline('${airline._id}', 'reject')">Reject</button>
+                        </td>
+                    </tr>
+                `).join('')
+                : emptyRow(6, 'No pending airline applications');
+        } catch (error) {
+            document.getElementById('airlines-tbody').innerHTML = emptyRow(6, error.message);
+        }
+    }
+
+    async function verifyAirline(id, action) {
+        let reason = '';
+        if (action === 'reject') {
+            reason = (prompt('Enter the rejection reason.') || '').trim();
+            if (!reason) {
+                showToast('A rejection reason is required.', 'warning');
+                return;
+            }
+        }
+        if (!confirm(`Are you sure you want to ${action} this airline?`)) return;
+        try {
+            await fetchJson(`../api/airlines/${id}/${action}`, {
+                method: 'PUT',
+                body: action === 'reject' ? JSON.stringify({ reason }) : undefined
+            });
+            showToast(`Airline ${action === 'approve' ? 'approved' : 'rejected'} successfully`, 'success');
+            loadAirlines();
+        } catch (error) {
+            showToast(error.message, 'error');
         }
     }
 
@@ -1962,6 +2025,7 @@
 
     loadAnalyticsSummary();
     loadAnalyticsCharts();
+    loadAirlines();
     </script>
 </body>
 </html>
