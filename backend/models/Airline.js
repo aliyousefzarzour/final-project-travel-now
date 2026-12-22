@@ -9,7 +9,7 @@ const airlineSchema = new mongoose.Schema({
     whatsapp: { type: String, required: true },
     address: { type: String, required: true },
     country: { type: String, default: 'Egypt' },
-    iataCode: { type: String, required: true, uppercase: true, trim: true, maxlength: 3 },
+    iataCode: { type: String, required: true, unique: true, uppercase: true, trim: true, minlength: 2, maxlength: 3 },
     icaoCode: { type: String, uppercase: true, trim: true, maxlength: 4 },
     commercialReg: { type: String, required: true },
     civilAviationLicense: { type: String, required: true },

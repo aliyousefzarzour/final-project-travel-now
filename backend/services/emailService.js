@@ -113,6 +113,19 @@ function companyDecisionEmailHtml(companyName, approved, reason = '') {
 <div style="background:#f9f9f9;padding:14px 24px;text-align:center;color:#888;font-size:12px;">TravelNow - Egypt Tourism Platform</div></div></body></html>`;
 }
 
+function airlineDecisionEmailHtml(airlineName, approved, reason = '') {
+    const approvedView = approved
+        ? `<p style="color:#444;line-height:1.7;">Your airline application has been approved. You can now sign in and manage your flights.</p>
+           <p style="text-align:center;margin:28px 0;"><a href="https://aliyousefzarzour.github.io/final-project-travel-now/pages/login.html" style="display:inline-block;background:#d4af37;color:#0a1d2e;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:700;">Go to Airline Login</a></p>`
+        : `<div style="background:#fff4f4;border-left:4px solid #dc3545;padding:14px 16px;margin:20px 0;color:#5a1a1a;"><strong>Reason:</strong><br>${String(reason || 'Please contact support for more information.').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":"&#39;" }[char]))}</div>
+           <p style="color:#444;line-height:1.7;">You may review the reason and apply again.</p>`;
+    return `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;background:#f4f4f4;margin:0;padding:20px;">
+<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;">
+<div style="background:#0a1d2e;padding:28px 24px;text-align:center;"><h1 style="color:#d4af37;margin:0;">TRAVELNOW</h1><p style="color:#fff;margin:8px 0 0;">Airline Application Update</p></div>
+<div style="padding:28px 24px;"><p style="color:#0a1d2e;">Hello <strong>${String(airlineName).replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":"&#39;" }[char]))}</strong>,</p>${approvedView}</div>
+<div style="background:#f9f9f9;padding:14px 24px;text-align:center;color:#888;font-size:12px;">TravelNow - Egypt Tourism Platform</div></div></body></html>`;
+}
+
 function bookingReceivedEmailHtml(name, booking) {
   const travelDate = booking.travelDate
     ? new Date(booking.travelDate).toLocaleDateString('en-EG', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -138,6 +151,7 @@ module.exports = {
   verificationEmailHtml,
   passwordResetEmailHtml,
   companyDecisionEmailHtml,
+  airlineDecisionEmailHtml,
   bookingReceivedEmailHtml,
   tripReminderEmailHtml
 };

@@ -1,7 +1,7 @@
 const Airline = require('../models/Airline');
 const Flight = require('../models/Flight');
 const User = require('../models/User');
-const { sendEmail, verificationEmailHtml } = require('../services/emailService');
+const { sendEmail, airlineDecisionEmailHtml } = require('../services/emailService');
 
 function filePath(req, fieldName) {
     const file = req.files?.[fieldName]?.[0];
@@ -10,43 +10,72 @@ function filePath(req, fieldName) {
 
 exports.register = async (req, res) => {
     try {
-        const { password, confirmPassword, ...data } = req.body;
+        const { password, confirmPassword, ...rawData } = req.body;
+        const data = Object.fromEntries(Object.entries(rawData).map(([key, value]) => [
+            key,
+            typeof value === 'string' ? value.trim() : value
+        ]));
         if (!password || password.length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
         if (password !== confirmPassword) return res.status(400).json({ message: 'Passwords do not match' });
 
+        const required = ['airlineName', 'ownerName', 'email', 'phone', 'address', 'commercialReg', 'civilAviationLicense', 'taxCard', 'description'];
+        if (required.some(field => !String(data[field] || '').trim())) {
+            return res.status(400).json({ message: 'Please complete all required airline information' });
+        }
+        const email = String(data.email).trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ message: 'A valid email address is required' });
+        }
         const iataCode = String(data.iataCode || '').trim().toUpperCase();
         if (!/^[A-Z0-9]{2,3}$/.test(iataCode)) return res.status(400).json({ message: 'A valid IATA code is required' });
+        const icaoCode = String(data.icaoCode || '').trim().toUpperCase();
+        if (icaoCode && !/^[A-Z0-9]{3,4}$/.test(icaoCode)) {
+            return res.status(400).json({ message: 'A valid ICAO code is required' });
+        }
 
-        const existing = await User.findOne({ email: String(data.email).trim().toLowerCase() }).catch(() => null);
-        if (existing) return res.status(409).json({ message: 'Email already registered' });
+        const [existingUser, existingAirline] = await Promise.all([
+            User.exists({ email }),
+            Airline.exists({ $or: [{ email }, { iataCode }] })
+        ]);
+        if (existingUser || existingAirline) {
+            return res.status(409).json({ message: 'Email or IATA code is already registered' });
+        }
 
-        const user = await User.create({
-            fullName: data.ownerName,
-            username: `${String(data.airlineName).toLowerCase().replace(/[^a-z0-9]+/g, '-')}_${Date.now().toString().slice(-4)}`,
-            email: data.email,
-            country: data.country || 'Egypt',
-            phone: data.phone,
-            password,
-            role: 'airline',
-            isActive: false,
-            isEmailVerified: false
-        });
-
-        const airline = await Airline.create({
-            ...data,
-            iataCode,
-            icaoCode: String(data.icaoCode || '').trim().toUpperCase(),
-            whatsapp: data.whatsapp || data.phone,
-            userId: user._id,
-            status: 'pending',
-            logo: filePath(req, 'logo'),
-            documents: {
-                commercial: filePath(req, 'docCommercial'),
-                civilAviation: filePath(req, 'docCivilAviation'),
-                tax: filePath(req, 'docTax'),
-                ownerId: filePath(req, 'docOwnerId')
-            }
-        });
+        let user;
+        let airline;
+        try {
+            user = await User.create({
+                fullName: data.ownerName,
+                username: `airline-${iataCode.toLowerCase()}-${Date.now().toString().slice(-6)}`,
+                email,
+                country: data.country || 'Egypt',
+                phone: data.phone,
+                password,
+                role: 'airline',
+                isActive: false,
+                isEmailVerified: true
+            });
+            airline = await Airline.create({
+                ...data,
+                email,
+                iataCode,
+                icaoCode,
+                whatsapp: data.whatsapp || data.phone,
+                userId: user._id,
+                status: 'pending',
+                logo: filePath(req, 'logo'),
+                documents: {
+                    commercial: filePath(req, 'docCommercial'),
+                    civilAviation: filePath(req, 'docCivilAviation'),
+                    tax: filePath(req, 'docTax'),
+                    ownerId: filePath(req, 'docOwnerId')
+                }
+            });
+        } catch (error) {
+            if (airline?._id) await Airline.deleteOne({ _id: airline._id }).catch(() => null);
+            if (user?._id) await User.deleteOne({ _id: user._id }).catch(() => null);
+            throw error;
+        }
 
         res.status(201).json({
             message: 'Airline application submitted for admin review',
@@ -96,23 +125,41 @@ exports.approve = async (req, res) => {
     try {
         const airline = await Airline.findById(req.params.id);
         if (!airline) return res.status(404).json({ message: 'Airline not found' });
-        if (airline.userId) {
-            const user = await User.findByIdAndUpdate(
-                airline.userId,
-                { isActive: true, role: 'airline', isEmailVerified: true },
-                { new: true }
-            );
-            if (!user) {
-                return res.status(409).json({ message: 'Airline account not found; the application was not approved.' });
-            }
-        }
+        if (!airline.userId) return res.status(409).json({ message: 'Airline account is not linked; approval rejected.' });
+        const user = await User.findById(airline.userId);
+        if (!user) return res.status(409).json({ message: 'Airline account not found; the application was not approved.' });
+        const previousStatus = airline.status;
+        const previousActive = airline.isActive;
+        const previousVerified = airline.verified;
+        const previousReason = airline.rejectionReason;
+        const previousUserActive = user.isActive;
+        const previousUserVerified = user.isEmailVerified;
+
         airline.status = 'approved';
         airline.verified = true;
         airline.rejectionReason = '';
         airline.isActive = true;
-        await airline.save();
+        user.isActive = true;
+        user.role = 'airline';
+        user.isEmailVerified = true;
         try {
-            await sendEmail(airline.email, 'Your TravelNow airline application was approved', verificationEmailHtml(airline.airlineName, 'APPROVED'));
+            await airline.save();
+            await user.save();
+        } catch (error) {
+            airline.status = previousStatus;
+            airline.isActive = previousActive;
+            airline.verified = previousVerified;
+            airline.rejectionReason = previousReason;
+            user.isActive = previousUserActive;
+            user.isEmailVerified = previousUserVerified;
+            await Promise.all([
+                airline.save().catch(() => null),
+                user.save().catch(() => null)
+            ]);
+            throw error;
+        }
+        try {
+            await sendEmail(airline.email, 'Your TravelNow airline application was approved', airlineDecisionEmailHtml(airline.airlineName, true));
         } catch (error) {
             console.error('[Airline Approve] Email failed:', error.message);
         }
@@ -126,14 +173,46 @@ exports.approve = async (req, res) => {
 exports.reject = async (req, res) => {
     const reason = String(req.body.reason || '').trim();
     if (!reason) return res.status(400).json({ message: 'A rejection reason is required' });
-    const airline = await Airline.findByIdAndUpdate(
-        req.params.id,
-        { status: 'rejected', verified: false, isActive: false, rejectionReason: reason },
-        { new: true }
-    );
-    if (!airline) return res.status(404).json({ message: 'Airline not found' });
-    if (airline.userId) await User.findByIdAndUpdate(airline.userId, { isActive: false }).catch(() => null);
-    res.json({ message: 'Airline rejected', airline });
+    try {
+        const airline = await Airline.findById(req.params.id);
+        if (!airline) return res.status(404).json({ message: 'Airline not found' });
+        const previousStatus = airline.status;
+        const previousVerified = airline.verified;
+        const previousActive = airline.isActive;
+        const previousReason = airline.rejectionReason;
+        const user = airline.userId ? await User.findById(airline.userId) : null;
+        const previousUserActive = user?.isActive;
+
+        airline.status = 'rejected';
+        airline.verified = false;
+        airline.isActive = false;
+        airline.rejectionReason = reason;
+        if (user) user.isActive = false;
+        try {
+            await airline.save();
+            if (user) await user.save();
+        } catch (error) {
+            airline.status = previousStatus;
+            airline.verified = previousVerified;
+            airline.isActive = previousActive;
+            airline.rejectionReason = previousReason;
+            if (user) user.isActive = previousUserActive;
+            await Promise.all([
+                airline.save().catch(() => null),
+                user ? user.save().catch(() => null) : Promise.resolve()
+            ]);
+            throw error;
+        }
+        try {
+            await sendEmail(airline.email, 'Your TravelNow airline application was rejected', airlineDecisionEmailHtml(airline.airlineName, false, reason));
+        } catch (error) {
+            console.error('[Airline Reject] Email failed:', error.message);
+        }
+        return res.json({ message: 'Airline rejected', airline });
+    } catch (error) {
+        console.error('[Airline Reject] Failed:', error.message);
+        return res.status(500).json({ message: 'Unable to reject airline' });
+    }
 };
 
 async function getOwnAirline(userId) {
@@ -177,24 +256,47 @@ exports.createFlight = async (req, res) => {
     const airline = await getOwnAirline(req.user.id);
     if (!airline) return res.status(403).json({ message: 'Approved airline account required' });
 
+    const flightNumber = String(req.body.flightNumber || '').trim().toUpperCase();
+    const departureAirport = String(req.body.departureAirport || '').trim().toUpperCase();
+    const arrivalAirport = String(req.body.arrivalAirport || '').trim().toUpperCase();
+    const availableSeats = Number(req.body.availableSeats);
+    const price = Number(req.body.price);
+    if (!/^[A-Z0-9]{2,8}$/.test(flightNumber)) return res.status(400).json({ message: 'A valid flight number is required' });
+    if (!/^[A-Z]{3}$/.test(departureAirport) || !/^[A-Z]{3}$/.test(arrivalAirport)) {
+        return res.status(400).json({ message: 'Departure and arrival airports must be valid IATA airport codes' });
+    }
+    if (departureAirport === arrivalAirport) return res.status(400).json({ message: 'Departure and arrival airports must be different' });
+    if (!Number.isInteger(availableSeats) || availableSeats < 1) return res.status(400).json({ message: 'Available seats must be at least 1' });
+    if (!Number.isFinite(price) || price < 0) return res.status(400).json({ message: 'A valid price is required' });
+    if (!['EGP', 'USD'].includes(String(req.body.currency || 'EGP').toUpperCase())) {
+        return res.status(400).json({ message: 'Currency must be EGP or USD' });
+    }
     const departureDate = new Date(req.body.departureDate);
     const arrivalDate = new Date(req.body.arrivalDate);
-    if (Number.isNaN(departureDate.getTime()) || Number.isNaN(arrivalDate.getTime()) || arrivalDate < departureDate) {
+    if (Number.isNaN(departureDate.getTime()) || Number.isNaN(arrivalDate.getTime()) || arrivalDate <= departureDate) {
         return res.status(400).json({ message: 'Valid departure and arrival dates are required' });
     }
+    if (departureDate <= new Date()) return res.status(400).json({ message: 'Departure date must be in the future' });
+    if (await Flight.exists({ flightNumber })) return res.status(409).json({ message: 'Flight number already exists' });
 
-    const flight = await Flight.create({
-        airlineId: airline._id,
-        flightNumber: req.body.flightNumber,
-        departureAirport: req.body.departureAirport,
-        arrivalAirport: req.body.arrivalAirport,
-        departureDate,
-        arrivalDate,
-        availableSeats: req.body.availableSeats,
-        price: req.body.price,
-        currency: req.body.currency || 'EGP'
-    });
-    res.status(201).json({ flight });
+    try {
+        const flight = await Flight.create({
+            airlineId: airline._id,
+            flightNumber,
+            departureAirport,
+            arrivalAirport,
+            departureDate,
+            arrivalDate,
+            availableSeats,
+            price,
+            currency: String(req.body.currency || 'EGP').toUpperCase()
+        });
+        res.status(201).json({ flight });
+    } catch (error) {
+        res.status(error.code === 11000 ? 409 : 500).json({
+            message: error.code === 11000 ? 'Flight number already exists' : 'Unable to create flight'
+        });
+    }
 };
 
 exports.updateFlight = async (req, res) => {
@@ -203,13 +305,55 @@ exports.updateFlight = async (req, res) => {
     const flight = await Flight.findOne({ _id: req.params.id, airlineId: airline._id });
     if (!flight) return res.status(404).json({ message: 'Flight not found' });
 
-    ['flightNumber', 'departureAirport', 'arrivalAirport', 'availableSeats', 'price', 'currency', 'status', 'isActive'].forEach(field => {
-        if (req.body[field] !== undefined) flight[field] = req.body[field];
-    });
+    if (req.body.flightNumber !== undefined) {
+        flight.flightNumber = String(req.body.flightNumber).trim().toUpperCase();
+        if (!/^[A-Z0-9]{2,8}$/.test(flight.flightNumber)) return res.status(400).json({ message: 'A valid flight number is required' });
+    }
+    if (req.body.departureAirport !== undefined) {
+        flight.departureAirport = String(req.body.departureAirport).trim().toUpperCase();
+        if (!/^[A-Z]{3}$/.test(flight.departureAirport)) return res.status(400).json({ message: 'A valid departure airport is required' });
+    }
+    if (req.body.arrivalAirport !== undefined) {
+        flight.arrivalAirport = String(req.body.arrivalAirport).trim().toUpperCase();
+        if (!/^[A-Z]{3}$/.test(flight.arrivalAirport)) return res.status(400).json({ message: 'A valid arrival airport is required' });
+    }
+    if (flight.departureAirport === flight.arrivalAirport) {
+        return res.status(400).json({ message: 'Departure and arrival airports must be different' });
+    }
+    if (req.body.availableSeats !== undefined) {
+        flight.availableSeats = Number(req.body.availableSeats);
+        if (!Number.isInteger(flight.availableSeats) || flight.availableSeats < 0) {
+            return res.status(400).json({ message: 'Available seats must be zero or greater' });
+        }
+    }
+    if (req.body.price !== undefined) {
+        flight.price = Number(req.body.price);
+        if (!Number.isFinite(flight.price) || flight.price < 0) return res.status(400).json({ message: 'A valid price is required' });
+    }
+    if (req.body.currency !== undefined) {
+        flight.currency = String(req.body.currency).trim().toUpperCase();
+        if (!['EGP', 'USD'].includes(flight.currency)) return res.status(400).json({ message: 'Currency must be EGP or USD' });
+    }
+    if (req.body.status !== undefined) {
+        if (!['scheduled', 'cancelled', 'completed'].includes(req.body.status)) {
+            return res.status(400).json({ message: 'A valid flight status is required' });
+        }
+        flight.status = req.body.status;
+    }
+    if (req.body.isActive !== undefined) flight.isActive = Boolean(req.body.isActive);
     if (req.body.departureDate) flight.departureDate = new Date(req.body.departureDate);
     if (req.body.arrivalDate) flight.arrivalDate = new Date(req.body.arrivalDate);
-    await flight.save();
-    res.json({ flight });
+    if (Number.isNaN(flight.departureDate.getTime()) || Number.isNaN(flight.arrivalDate.getTime()) || flight.arrivalDate <= flight.departureDate) {
+        return res.status(400).json({ message: 'Valid departure and arrival dates are required' });
+    }
+    try {
+        await flight.save();
+        res.json({ flight });
+    } catch (error) {
+        res.status(error.code === 11000 ? 409 : 500).json({
+            message: error.code === 11000 ? 'Flight number already exists' : 'Unable to update flight'
+        });
+    }
 };
 
 exports.deleteFlight = async (req, res) => {

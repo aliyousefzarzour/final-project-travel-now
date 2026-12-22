@@ -168,5 +168,68 @@ describe('airline approval and login flow (isolated local MongoDB)', { concurren
         }).expect(200);
         assert.equal(login.body.user.role, 'airline');
         assert.equal(typeof login.body.token, 'string');
+
+        const airlineToken = login.body.token;
+        const flight = await request(app)
+            .post('/api/airlines/flights')
+            .set('Authorization', `Bearer ${airlineToken}`)
+            .send({
+                flightNumber: `TN${suffix.slice(0, 6).toUpperCase()}`,
+                departureAirport: 'CAI',
+                arrivalAirport: 'DXB',
+                departureDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+                arrivalDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 3 * 60 * 60 * 1000).toISOString(),
+                availableSeats: 120,
+                price: 3500,
+                currency: 'EGP'
+            })
+            .expect(201);
+        assert.equal(flight.body.flight.flightNumber, `TN${suffix.slice(0, 6).toUpperCase()}`);
+
+        await request(app)
+            .post('/api/airlines/flights')
+            .set('Authorization', `Bearer ${airlineToken}`)
+            .send({
+                flightNumber: 'INVALID',
+                departureAirport: 'CAI',
+                arrivalAirport: 'CAI',
+                departureDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+                arrivalDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 3 * 60 * 60 * 1000).toISOString(),
+                availableSeats: 0,
+                price: -1,
+                currency: 'EGP'
+            })
+            .expect(400);
+    });
+
+    it('rejects duplicate email and IATA applications without creating records', async () => {
+        const suffix = crypto.randomBytes(6).toString('hex');
+        const fields = {
+            airlineName: `Unique IATA Airline ${suffix}`,
+            ownerName: 'Duplicate Test Owner',
+            email: `unique_${suffix}@example.com`,
+            phone: '+201000000000',
+            iataCode: `Z${suffix.slice(0, 2).toUpperCase()}`,
+            icaoCode: `ZZ${suffix.slice(0, 2).toUpperCase()}`,
+            country: 'Egypt',
+            address: 'Cairo, Egypt',
+            commercialReg: 'CR-TEST',
+            civilAviationLicense: 'CA-TEST',
+            taxCard: 'TAX-TEST',
+            description: 'Duplicate validation integration test',
+            password: `Airline!${suffix}Password`,
+            confirmPassword: `Airline!${suffix}Password`
+        };
+
+        await request(app).post('/api/airlines/register').field(fields).expect(201);
+        assert.equal(await User.countDocuments({ email: fields.email }), 1);
+        assert.equal(await Airline.countDocuments({ iataCode: fields.iataCode }), 1);
+
+        await request(app).post('/api/airlines/register').field({
+            ...fields,
+            email: `other_${suffix}@example.com`
+        }).expect(409);
+        assert.equal(await User.countDocuments({ email: `other_${suffix}@example.com` }), 0);
+        assert.equal(await Airline.countDocuments({ iataCode: fields.iataCode }), 1);
     });
 });

@@ -19,21 +19,38 @@
     <script src="../assets/js/auth.js"></script>
     <script>
     const email = new URLSearchParams(location.search).get('email');
+    let lastStatus = '';
     async function checkStatus() {
-        if (!email) return;
+        if (!email) {
+            document.getElementById('status-title').textContent = 'Email Missing';
+            document.getElementById('status-message').textContent = 'Open this page from the airline registration flow.';
+            document.getElementById('status-action').innerHTML = '<a href="airline-register.html" class="btn btn-gold">Start Registration</a>';
+            return;
+        }
         try {
             const response = await fetch(`${API_BASE}/airlines/status?email=${encodeURIComponent(email)}`);
             const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Unable to load application status');
             if (data.status === 'approved') {
+                if (lastStatus === 'approved') return;
+                lastStatus = 'approved';
                 document.getElementById('status-title').textContent = 'Application Approved';
-                document.getElementById('status-message').textContent = 'Your airline account is now approved.';
+                document.getElementById('status-message').textContent = 'Congratulations. Your airline account is approved and ready to use.';
                 document.getElementById('status-action').innerHTML = '<a href="login.html" class="btn btn-gold">Go to Login</a>';
             } else if (data.status === 'rejected') {
+                lastStatus = 'rejected';
                 document.getElementById('status-title').textContent = 'Application Rejected';
                 document.getElementById('status-message').textContent = data.reason || 'Please contact support.';
                 document.getElementById('status-action').innerHTML = '<a href="airline-register.html" class="btn btn-gold">Apply Again</a>';
+            } else if (data.status === 'pending') {
+                lastStatus = 'pending';
+                document.getElementById('status-title').textContent = 'Application Under Review';
+                document.getElementById('status-message').textContent = 'Please wait. An administrator will review your airline application.';
+                document.getElementById('status-action').innerHTML = '';
             }
-        } catch (_) {}
+        } catch (error) {
+            document.getElementById('status-message').textContent = error.message;
+        }
     }
     checkStatus();
     setInterval(checkStatus, 5000);

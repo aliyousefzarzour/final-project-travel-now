@@ -790,14 +790,17 @@
                 badge.textContent = airlines.length || '';
                 badge.style.display = airlines.length ? 'inline' : 'none';
             }
+            const escapeAirline = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[char]);
             document.getElementById('airlines-tbody').innerHTML = airlines.length
                 ? airlines.map(airline => `
                     <tr>
-                        <td><strong style="color:#d4af37">${airline.airlineName}</strong></td>
-                        <td>${airline.ownerName}</td>
-                        <td>${airline.email}<br><small class="text-muted">${airline.phone || ''}</small></td>
-                        <td>${airline.iataCode || '-'} / ${airline.icaoCode || '-'}</td>
-                        <td><span class="badge badge-warning">${airline.status}</span></td>
+                        <td><strong style="color:#d4af37">${escapeAirline(airline.airlineName)}</strong></td>
+                        <td>${escapeAirline(airline.ownerName)}</td>
+                        <td>${escapeAirline(airline.email)}<br><small class="text-muted">${escapeAirline(airline.phone || '')}</small></td>
+                        <td>${escapeAirline(airline.iataCode || '-')} / ${escapeAirline(airline.icaoCode || '-')}</td>
+                        <td><span class="badge badge-warning">${escapeAirline(airline.status)}</span></td>
                         <td>
                             <button class="btn btn-success btn-sm" onclick="verifyAirline('${airline._id}', 'approve')">Approve</button>
                             <button class="btn btn-danger btn-sm ms-1" onclick="verifyAirline('${airline._id}', 'reject')">Reject</button>
