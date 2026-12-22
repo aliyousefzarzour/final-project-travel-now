@@ -1,70 +1,277 @@
 const Airline = require('../models/Airline');
 const Flight = require('../models/Flight');
 const User = require('../models/User');
-const EmailVerificationToken = require('../models/EmailVerificationToken');
+const Company = require('../models/Company');
+const PendingAirlineRegistration = require('../models/PendingAirlineRegistration');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const { sendEmail, verificationEmailHtml } = require('../services/emailService');
 
-function filePath(req, fieldName) {
-    const file = req.files?.[fieldName]?.[0];
-    return file?.path ? `/${file.path.replace(/\\/g, '/')}` : undefined;
+function emailWasAccepted(delivery, email) {
+    return Boolean(
+        delivery &&
+        !delivery.demo &&
+        Array.isArray(delivery.accepted) &&
+        delivery.accepted.some(address => String(address).toLowerCase() === email) &&
+        !delivery.rejected?.length
+    );
 }
 
 exports.register = async (req, res) => {
     try {
-        const { password, confirmPassword, ...data } = req.body;
+        const data = req.body || {};
+        const email = String(data.email || '').trim().toLowerCase();
+        const password = String(data.password || '');
+        const confirmPassword = String(data.confirmPassword || '');
+        const iataCode = String(data.iataCode || '').trim().toUpperCase();
+        const requiredFields = [
+            'airlineName', 'ownerName', 'phone', 'address',
+            'commercialReg', 'civilAviationLicense', 'taxCard', 'description'
+        ];
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'A valid email is required' });
+        if (requiredFields.some(field => !String(data[field] || '').trim())) {
+            return res.status(400).json({ message: 'Please complete all required airline information' });
+        }
         if (!password || password.length < 8) return res.status(400).json({ message: 'Password must be at least 8 characters' });
         if (password !== confirmPassword) return res.status(400).json({ message: 'Passwords do not match' });
-
-        const iataCode = String(data.iataCode || '').trim().toUpperCase();
         if (!/^[A-Z0-9]{2,3}$/.test(iataCode)) return res.status(400).json({ message: 'A valid IATA code is required' });
 
-        const existing = await User.findOne({ email: String(data.email).trim().toLowerCase() }).catch(() => null);
-        if (existing) return res.status(409).json({ message: 'Email already registered' });
-
-        const user = await User.create({
-            fullName: data.ownerName,
-            username: `${String(data.airlineName).toLowerCase().replace(/[^a-z0-9]+/g, '-')}_${Date.now().toString().slice(-4)}`,
-            email: data.email,
-            country: data.country || 'Egypt',
-            phone: data.phone,
-            password,
-            role: 'airline',
-            isActive: false,
-            isEmailVerified: false
-        });
-
-        const airline = await Airline.create({
-            ...data,
-            iataCode,
-            icaoCode: String(data.icaoCode || '').trim().toUpperCase(),
-            whatsapp: data.whatsapp || data.phone,
-            userId: user._id,
-            status: 'pending',
-            logo: filePath(req, 'logo'),
-            documents: {
-                commercial: filePath(req, 'docCommercial'),
-                civilAviation: filePath(req, 'docCivilAviation'),
-                tax: filePath(req, 'docTax'),
-                ownerId: filePath(req, 'docOwnerId')
-            }
-        });
-
-        try {
-            const code = await EmailVerificationToken.generate(airline.email);
-            await sendEmail(airline.email, 'Verify your TravelNow Airline Email', verificationEmailHtml(airline.airlineName, code));
-        } catch (error) {
-            console.error('[Airline Register] Email verification failed:', error.message);
+        const [existingUser, existingCompany, existingAirline, existingIata] = await Promise.all([
+            User.exists({ email }),
+            Company.exists({ email }),
+            Airline.exists({ email }),
+            Airline.exists({ iataCode })
+        ]);
+        if (existingUser || existingCompany || existingAirline || existingIata) {
+            return res.status(409).json({
+                message: existingIata ? 'This airline code is already registered.' : 'Email already registered. Please log in.'
+            });
         }
 
-        res.status(201).json({
-            message: 'Airline application submitted for admin review',
-            airline,
-            requiresEmailVerification: true
+        const previous = await PendingAirlineRegistration.findOne({ email });
+        if (previous && previous.nextResendAt > new Date()) {
+            return res.status(429).json({ message: 'A verification code was just sent. Please wait before requesting another.' });
+        }
+
+        const code = crypto.randomInt(100000, 1000000).toString();
+        const [passwordHash, codeHash] = await Promise.all([
+            bcrypt.hash(password, 12),
+            bcrypt.hash(code, 10)
+        ]);
+        const registrationId = crypto.randomBytes(32).toString('hex');
+        const pending = await PendingAirlineRegistration.findOneAndUpdate(
+            { email },
+            { $set: {
+                registrationId,
+                passwordHash,
+                codeHash,
+                airlineName: String(data.airlineName).trim(),
+                ownerName: String(data.ownerName).trim(),
+                email,
+                phone: String(data.phone).trim(),
+                whatsapp: String(data.whatsapp || data.phone).trim(),
+                address: String(data.address).trim(),
+                country: String(data.country || 'Egypt').trim(),
+                iataCode,
+                icaoCode: String(data.icaoCode || '').trim().toUpperCase(),
+                commercialReg: String(data.commercialReg).trim(),
+                civilAviationLicense: String(data.civilAviationLicense).trim(),
+                taxCard: String(data.taxCard).trim(),
+                website: String(data.website || '').trim(),
+                description: String(data.description).trim(),
+                expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+                nextResendAt: new Date(Date.now() + 60 * 1000),
+                attempts: 0,
+                delivered: false
+            } },
+            { upsert: true, new: true, runValidators: true }
+        );
+
+        try {
+            const delivery = await sendEmail(
+                email,
+                'Verify your TravelNow Airline Email',
+                verificationEmailHtml(pending.airlineName, code)
+            );
+            if (!emailWasAccepted(delivery, email)) {
+                throw new Error('Verification email was not accepted for delivery');
+            }
+        } catch (error) {
+            await PendingAirlineRegistration.updateOne(
+                { _id: pending._id, registrationId },
+                { $set: { delivered: false, nextResendAt: new Date() } }
+            );
+            console.error('[Airline Register] Verification email failed:', error.message);
+            return res.status(503).json({ message: 'Unable to send the verification code. No application was sent to the admin. Please try again.' });
+        }
+
+        await PendingAirlineRegistration.updateOne(
+            { _id: pending._id, registrationId },
+            { $set: { delivered: true } }
+        );
+        res.status(202).json({
+            message: 'Enter the code sent to your email to submit the airline application for admin review.',
+            requiresEmailVerification: true,
+            email,
+            registrationId
         });
     } catch (error) {
+        console.error('[Airline Register] Failed:', error.message);
         res.status(error.code === 11000 ? 409 : 500).json({
             message: error.code === 11000 ? 'Airline or email already registered' : 'Airline registration failed',
-            error: error.message
+        });
+    }
+};
+
+exports.resendRegistrationCode = async (req, res) => {
+    try {
+        const email = String(req.body?.email || '').trim().toLowerCase();
+        const registrationId = req.body?.registrationId;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^[a-f0-9]{64}$/i.test(String(registrationId || ''))) {
+            return res.status(400).json({ message: 'A valid email and registration are required.' });
+        }
+        const code = crypto.randomInt(100000, 1000000).toString();
+        const codeHash = await bcrypt.hash(code, 10);
+        const pending = await PendingAirlineRegistration.findOneAndUpdate(
+            { email, registrationId, expiresAt: { $gt: new Date() }, nextResendAt: { $lte: new Date() } },
+            { $set: {
+                codeHash,
+                attempts: 0,
+                delivered: false,
+                nextResendAt: new Date(Date.now() + 60 * 1000)
+            } },
+            { new: true }
+        );
+        if (!pending) {
+            const active = await PendingAirlineRegistration.exists({ email, registrationId, expiresAt: { $gt: new Date() } });
+            return res.status(active ? 429 : 400).json({
+                message: active ? 'Please wait before resending the code.' : 'Registration expired or replaced. Please start again.'
+            });
+        }
+
+        try {
+            const delivery = await sendEmail(
+                email,
+                'Verify your TravelNow Airline Email',
+                verificationEmailHtml(pending.airlineName, code)
+            );
+            if (!emailWasAccepted(delivery, email)) throw new Error('Email was not accepted');
+        } catch (error) {
+            await PendingAirlineRegistration.updateOne(
+                { _id: pending._id, registrationId },
+                { $set: { delivered: false, nextResendAt: new Date() } }
+            );
+            console.error('[Airline Register] Resend failed:', error.message);
+            return res.status(503).json({ message: 'Unable to resend the verification code.' });
+        }
+
+        await PendingAirlineRegistration.updateOne({ _id: pending._id, registrationId }, { $set: { delivered: true } });
+        res.json({ message: 'A new verification code was sent.', cooldown: 60 });
+    } catch (error) {
+        console.error('[Airline Register] Resend failed:', error.message);
+        res.status(500).json({ message: 'Unable to resend the verification code.' });
+    }
+};
+
+exports.verifyRegistration = async (req, res) => {
+    let consumed;
+    let createdUser;
+    try {
+        const email = String(req.body?.email || '').trim().toLowerCase();
+        const registrationId = req.body?.registrationId;
+        const code = req.body?.code;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^[a-f0-9]{64}$/i.test(String(registrationId || '')) || !/^\d{6}$/.test(String(code || ''))) {
+            return res.status(400).json({ message: 'A valid email, registration, and six-digit code are required.' });
+        }
+        const pending = await PendingAirlineRegistration.findOneAndUpdate(
+            { email, registrationId, delivered: true, expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } },
+            { $inc: { attempts: 1 } },
+            { new: true }
+        ).select('+passwordHash +codeHash');
+        if (!pending) {
+            return res.status(400).json({ message: 'The code is unavailable, expired, or has too many attempts. Request a new code.' });
+        }
+        if (!await bcrypt.compare(String(code), pending.codeHash)) {
+            return res.status(400).json({ message: `Incorrect code. ${5 - pending.attempts} attempt(s) left.` });
+        }
+
+        const [existingUser, existingCompany, existingAirline, existingIata] = await Promise.all([
+            User.exists({ email }),
+            Company.exists({ email }),
+            Airline.exists({ email }),
+            Airline.exists({ iataCode: pending.iataCode })
+        ]);
+        if (existingUser || existingCompany || existingAirline || existingIata) {
+            return res.status(409).json({
+                message: existingIata ? 'This airline code is already registered.' : 'Email already registered. Please log in.'
+            });
+        }
+
+        consumed = await PendingAirlineRegistration.findOneAndDelete({
+            _id: pending._id,
+            email,
+            registrationId,
+            codeHash: pending.codeHash,
+            delivered: true,
+            expiresAt: { $gt: new Date() }
+        }).select('+passwordHash +codeHash');
+        if (!consumed) {
+            return res.status(400).json({ message: 'This code has already been used or replaced. Start registration again.' });
+        }
+
+        const [user] = await User.insertMany([{
+            fullName: consumed.ownerName,
+            username: `airline-${consumed.iataCode.toLowerCase()}-${crypto.randomBytes(4).toString('hex')}`,
+            email: consumed.email,
+            country: consumed.country,
+            phone: consumed.phone,
+            password: consumed.passwordHash,
+            authProvider: 'local',
+            role: 'airline',
+            isActive: false,
+            isEmailVerified: true
+        }]);
+        createdUser = user;
+        const airline = await Airline.create({
+            userId: user._id,
+            airlineName: consumed.airlineName,
+            ownerName: consumed.ownerName,
+            email: consumed.email,
+            phone: consumed.phone,
+            whatsapp: consumed.whatsapp,
+            address: consumed.address,
+            country: consumed.country,
+            iataCode: consumed.iataCode,
+            icaoCode: consumed.icaoCode,
+            commercialReg: consumed.commercialReg,
+            civilAviationLicense: consumed.civilAviationLicense,
+            taxCard: consumed.taxCard,
+            website: consumed.website,
+            description: consumed.description,
+            status: 'pending',
+            verified: false,
+            isActive: true
+        });
+
+        return res.status(201).json({
+            message: 'Email verified. Your airline application has been sent to the admin for review.',
+            verified: true,
+            applicationStatus: airline.status
+        });
+    } catch (error) {
+        if (consumed) {
+            try {
+                if (createdUser) await User.deleteOne({ _id: createdUser._id });
+                await PendingAirlineRegistration.collection.insertOne(consumed.toObject());
+            } catch (restoreError) {
+                console.error('[Airline Verify] Could not restore pending registration:', restoreError.message);
+            }
+        }
+        console.error('[Airline Verify] Registration failed:', error.message);
+        return res.status(error.code === 11000 ? 409 : 500).json({
+            message: error.code === 11000
+                ? 'Email or airline code is already registered.'
+                : 'Unable to submit the airline application. Please try again.'
         });
     }
 };
