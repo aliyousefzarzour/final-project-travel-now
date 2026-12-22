@@ -1,0 +1,172 @@
+'use strict';
+
+const { describe, it, before, beforeEach, after } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const express = require('express');
+const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
+const request = require('supertest');
+
+const databaseName = `tn_air_approve_${crypto.randomBytes(16).toString('hex')}`;
+const mongoUri = `mongodb://127.0.0.1:27017/${databaseName}`;
+const originalEnvironment = new Map();
+let app;
+let User;
+let Airline;
+let EmailVerificationToken;
+let emailService;
+let originalSendEmail;
+let config;
+let connection;
+let connectionAttempted = false;
+let ownsDatabase = false;
+const sentEmails = [];
+
+function assertTestDatabase() {
+    assert.ok(ownsDatabase, 'Refusing to operate on a database not owned by this test');
+    assert.equal(connection, mongoose.connection);
+    assert.equal(connection.readyState, 1);
+    assert.equal(connection.host, '127.0.0.1');
+    assert.equal(connection.port, 27017);
+    assert.equal(connection.name, databaseName);
+    assert.equal(connection.db.databaseName, databaseName);
+    assert.match(databaseName, /^tn_air_approve_[a-f0-9]{32}$/);
+}
+
+function post(endpoint, body) {
+    assertTestDatabase();
+    return request(app)
+        .post(`/api/${endpoint}`)
+        .send(body)
+        .timeout({ response: 10_000, deadline: 15_000 });
+}
+
+describe('airline approval and login flow (isolated local MongoDB)', { concurrency: false }, () => {
+    before(async () => {
+        assert.equal(mongoose.connection.readyState, 0, 'Refusing to reuse an existing Mongo connection');
+        for (const [key, value] of Object.entries({
+            NODE_ENV: 'test',
+            MONGODB_URI: mongoUri,
+            JWT_SECRET: crypto.randomBytes(32).toString('hex')
+        })) {
+            originalEnvironment.set(key, process.env[key]);
+            process.env[key] = value;
+        }
+
+        connectionAttempted = true;
+        try {
+            await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 3000 });
+        } catch (error) {
+            throw new Error('Airline approval tests require MongoDB at 127.0.0.1:27017; no remote or download fallback is used.', { cause: error });
+        }
+        connection = mongoose.connection;
+        assert.deepEqual(await connection.db.listCollections({}, { nameOnly: true }).toArray(), [],
+            'Refusing to use or drop an already-populated database');
+        ownsDatabase = true;
+        assertTestDatabase();
+
+        emailService = require('../services/emailService');
+        originalSendEmail = emailService.sendEmail;
+        emailService.sendEmail = async (to, subject) => {
+            sentEmails.push({ to, subject });
+            return { accepted: [to], rejected: [] };
+        };
+
+        User = require('../models/User');
+        Airline = require('../models/Airline');
+        EmailVerificationToken = require('../models/EmailVerificationToken');
+        config = require('../config');
+        app = express();
+        app.use(express.json());
+        app.use('/api/airlines', require('../routes/airlines'));
+        app.use('/api/auth', require('../routes/auth'));
+        await Promise.all([User.init(), Airline.init(), EmailVerificationToken.init()]);
+    });
+
+    beforeEach(async () => {
+        assertTestDatabase();
+        await Promise.all([User.deleteMany({}), Airline.deleteMany({}), EmailVerificationToken.deleteMany({})]);
+        sentEmails.length = 0;
+    });
+
+    after(async () => {
+        try {
+            if (ownsDatabase) {
+                assertTestDatabase();
+                await connection.dropDatabase();
+            }
+        } finally {
+            if (connectionAttempted) await mongoose.disconnect();
+            if (originalSendEmail) emailService.sendEmail = originalSendEmail;
+            for (const [key, value] of originalEnvironment) {
+                if (value === undefined) delete process.env[key];
+                else process.env[key] = value;
+            }
+        }
+    });
+
+    it('submits immediately, keeps login blocked while pending, then permits login after admin approval', async () => {
+        const suffix = crypto.randomBytes(6).toString('hex');
+        const fields = {
+            airlineName: `Approval Test Airline ${suffix}`,
+            ownerName: 'Approval Test Owner',
+            email: `airline_${suffix}@example.com`,
+            phone: '+201000000000',
+            iataCode: `A${suffix.slice(0, 2).toUpperCase()}`,
+            icaoCode: `T${suffix.slice(0, 3).toUpperCase()}`,
+            country: 'Egypt',
+            address: 'Cairo, Egypt',
+            commercialReg: 'CR-TEST',
+            civilAviationLicense: 'CA-TEST',
+            taxCard: 'TAX-TEST',
+            description: 'Approval flow integration test',
+            password: `Airline!${suffix}Password`,
+            confirmPassword: `Airline!${suffix}Password`
+        };
+
+        const submitted = await request(app)
+            .post('/api/airlines/register')
+            .field(fields)
+            .expect(201);
+        assert.equal(submitted.body.applicationStatus, 'pending');
+        assert.equal(Object.hasOwn(submitted.body, 'requiresEmailVerification'), false);
+        assert.equal(sentEmails.length, 0, 'Registration must not depend on verification email delivery');
+        assert.equal(await EmailVerificationToken.countDocuments({ email: fields.email }), 0);
+
+        const statusWhilePending = await request(app)
+            .get('/api/airlines/status')
+            .query({ email: fields.email })
+            .expect(200);
+        assert.equal(statusWhilePending.body.status, 'pending');
+
+        const pendingLogin = await post('auth/login', {
+            email: fields.email,
+            password: fields.password
+        }).expect(403);
+        assert.equal(pendingLogin.body.status, 'pending');
+        assert.equal(pendingLogin.body.airlineName, fields.airlineName);
+
+        const adminToken = jwt.sign(
+            { id: new mongoose.Types.ObjectId().toString(), email: 'admin@example.com', role: 'admin' },
+            config.JWT_SECRET
+        );
+        await request(app)
+            .put(`/api/airlines/${submitted.body.airline._id}/approve`)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .expect(200);
+
+        const approvedStatus = await request(app)
+            .get('/api/airlines/status')
+            .query({ email: fields.email })
+            .expect(200);
+        assert.equal(approvedStatus.body.status, 'approved');
+
+        const login = await post('auth/login', {
+            email: fields.email,
+            password: fields.password
+        }).expect(200);
+        assert.equal(login.body.user.role, 'airline');
+        assert.equal(typeof login.body.token, 'string');
+    });
+});

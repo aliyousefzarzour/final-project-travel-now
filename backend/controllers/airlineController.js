@@ -1,7 +1,6 @@
 const Airline = require('../models/Airline');
 const Flight = require('../models/Flight');
 const User = require('../models/User');
-const EmailVerificationToken = require('../models/EmailVerificationToken');
 const { sendEmail, verificationEmailHtml } = require('../services/emailService');
 
 function filePath(req, fieldName) {
@@ -49,17 +48,10 @@ exports.register = async (req, res) => {
             }
         });
 
-        try {
-            const code = await EmailVerificationToken.generate(airline.email);
-            await sendEmail(airline.email, 'Verify your TravelNow Airline Email', verificationEmailHtml(airline.airlineName, code));
-        } catch (error) {
-            console.error('[Airline Register] Email verification failed:', error.message);
-        }
-
         res.status(201).json({
             message: 'Airline application submitted for admin review',
             airline,
-            requiresEmailVerification: true
+            applicationStatus: airline.status
         });
     } catch (error) {
         res.status(error.code === 11000 ? 409 : 500).json({
@@ -101,21 +93,34 @@ exports.getById = async (req, res) => {
 };
 
 exports.approve = async (req, res) => {
-    const airline = await Airline.findByIdAndUpdate(
-        req.params.id,
-        { status: 'approved', verified: true, rejectionReason: '', isActive: true },
-        { new: true }
-    );
-    if (!airline) return res.status(404).json({ message: 'Airline not found' });
-    if (airline.userId) {
-        await User.findByIdAndUpdate(airline.userId, { isActive: true, role: 'airline', isEmailVerified: true }).catch(() => null);
-    }
     try {
-        await sendEmail(airline.email, 'Your TravelNow airline application was approved', verificationEmailHtml(airline.airlineName, 'APPROVED'));
+        const airline = await Airline.findById(req.params.id);
+        if (!airline) return res.status(404).json({ message: 'Airline not found' });
+        if (airline.userId) {
+            const user = await User.findByIdAndUpdate(
+                airline.userId,
+                { isActive: true, role: 'airline', isEmailVerified: true },
+                { new: true }
+            );
+            if (!user) {
+                return res.status(409).json({ message: 'Airline account not found; the application was not approved.' });
+            }
+        }
+        airline.status = 'approved';
+        airline.verified = true;
+        airline.rejectionReason = '';
+        airline.isActive = true;
+        await airline.save();
+        try {
+            await sendEmail(airline.email, 'Your TravelNow airline application was approved', verificationEmailHtml(airline.airlineName, 'APPROVED'));
+        } catch (error) {
+            console.error('[Airline Approve] Email failed:', error.message);
+        }
+        return res.json({ message: 'Airline approved', airline });
     } catch (error) {
-        console.error('[Airline Approve] Email failed:', error.message);
+        console.error('[Airline Approve] Failed:', error.message);
+        return res.status(500).json({ message: 'Unable to approve airline' });
     }
-    res.json({ message: 'Airline approved', airline });
 };
 
 exports.reject = async (req, res) => {

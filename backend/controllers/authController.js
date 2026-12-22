@@ -214,8 +214,33 @@ exports.login = async (req, res) => {
             return res.status(403).json({ message: 'Account has been banned' });
         }
 
+        if (user.role === 'airline') {
+            const airline = await Airline.findOne({ email: user.email }).catch(() => null);
+            if (!airline) {
+                return res.status(403).json({ message: 'Airline application not found.' });
+            }
+            if (airline.status === 'pending') {
+                return res.status(403).json({
+                    message: 'Your airline application is still under review.',
+                    status: 'pending',
+                    airlineName: airline.airlineName
+                });
+            }
+            if (airline.status === 'rejected' || airline.status === 'blocked') {
+                return res.status(403).json({
+                    message: 'Your airline application was not approved.',
+                    status: 'rejected',
+                    airlineName: airline.airlineName,
+                    reason: airline.rejectionReason || 'Application not approved'
+                });
+            }
+            if (airline.status !== 'approved' || !airline.isActive || !user.isActive) {
+                return res.status(403).json({ message: 'Airline account is not active.' });
+            }
+        }
+
         // Block unverified users (Google users are pre-verified)
-        if (user.authProvider !== 'google' && !user.isEmailVerified) {
+        if (user.role !== 'airline' && user.authProvider !== 'google' && !user.isEmailVerified) {
             return res.status(403).json({
                 message: 'Please verify your email address before logging in.',
                 requiresEmailVerification: true,
@@ -250,28 +275,6 @@ exports.login = async (req, res) => {
             }
             if (!user.isActive && company) {
                 return res.status(403).json({ message: 'Company account is not active' });
-            }
-        }
-
-        if (user.role === 'airline') {
-            const airline = await Airline.findOne({ email: user.email }).catch(() => null);
-            if (airline && airline.status === 'pending') {
-                return res.status(403).json({
-                    message: 'Your airline application is still under review.',
-                    status: 'pending',
-                    airlineName: airline.airlineName
-                });
-            }
-            if (airline && (airline.status === 'rejected' || airline.status === 'blocked')) {
-                return res.status(403).json({
-                    message: 'Your airline application was not approved.',
-                    status: 'rejected',
-                    airlineName: airline.airlineName,
-                    reason: airline.rejectionReason || 'Application not approved'
-                });
-            }
-            if (!user.isActive && airline) {
-                return res.status(403).json({ message: 'Airline account is not active' });
             }
         }
 
