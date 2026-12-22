@@ -9,9 +9,13 @@ router.get('/flights/search', controller.searchFlights);
 router.get('/pending', authMiddleware, requireRole('admin'), controller.getPending);
 router.get('/status', controller.getStatus);
 
-router.post('/register', upload.none(), controller.register);
-router.post('/register/resend', controller.resendRegistrationCode);
-router.post('/register/verify', controller.verifyRegistration);
+router.post('/register', upload.fields([
+    { name: 'logo', maxCount: 1 },
+    { name: 'docCommercial', maxCount: 1 },
+    { name: 'docCivilAviation', maxCount: 1 },
+    { name: 'docTax', maxCount: 1 },
+    { name: 'docOwnerId', maxCount: 1 }
+]), controller.register);
 
 router.get('/flights/my', authMiddleware, requireRole('airline'), controller.listMyFlights);
 router.post('/flights', authMiddleware, requireRole('airline'), controller.createFlight);

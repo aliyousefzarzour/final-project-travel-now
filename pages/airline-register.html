@@ -33,137 +33,25 @@
             </div>
             <button type="submit" class="btn btn-gold w-100 mt-4">Submit Airline Application</button>
         </form>
-        <div id="airline-verify-panel" hidden>
-            <p class="text-center">Enter the six-digit verification code sent to <strong id="airline-verify-email"></strong>. Your application will be sent to the admin only after your email is verified.</p>
-            <form id="airline-verify-form">
-                <label class="form-label" for="airline-verification-code">Email verification code</label>
-                <input id="airline-verification-code" class="form-control text-center" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-                <button id="airline-verify-button" type="submit" class="btn btn-gold w-100 mt-3">Verify email and submit application</button>
-            </form>
-            <button id="airline-resend-button" type="button" class="btn btn-outline-secondary w-100 mt-2">Resend code</button>
-            <p id="airline-verify-message" class="text-center mt-3" role="status"></p>
-        </div>
     </div></div>
     <script src="../assets/js/auth.js"></script>
     <script src="../assets/js/theme.js"></script>
     <script src="../assets/js/navbar.js"></script>
     <script>
-    const registrationForm = document.getElementById('airline-register-form');
-    const verifyPanel = document.getElementById('airline-verify-panel');
-    const verifyForm = document.getElementById('airline-verify-form');
-    const verifyMessage = document.getElementById('airline-verify-message');
-    const resendButton = document.getElementById('airline-resend-button');
-    let pendingRegistration;
-    let resendTimer;
-
-    function startResendCooldown(seconds) {
-        clearInterval(resendTimer);
-        let remaining = Math.max(0, seconds);
-        if (remaining === 0) {
-            resendButton.disabled = false;
-            resendButton.textContent = 'Resend code';
-            return;
-        }
-        resendButton.disabled = true;
-        resendButton.textContent = `Resend code in ${remaining}s`;
-        resendTimer = setInterval(() => {
-            remaining -= 1;
-            if (remaining <= 0) {
-                clearInterval(resendTimer);
-                resendButton.disabled = false;
-                resendButton.textContent = 'Resend code';
-                return;
-            }
-            resendButton.textContent = `Resend code in ${remaining}s`;
-        }, 1000);
-    }
-
-    async function readResponse(response) {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.message || 'Request failed');
-        return data;
-    }
-
-    try {
-        const savedRegistration = JSON.parse(sessionStorage.getItem('travelnow-airline-registration') || 'null');
-        if (savedRegistration && savedRegistration.email && savedRegistration.registrationId) {
-            pendingRegistration = savedRegistration;
-            document.getElementById('airline-verify-email').textContent = savedRegistration.email;
-            registrationForm.hidden = true;
-            verifyPanel.hidden = false;
-            const remaining = Math.ceil((savedRegistration.resendAfter - Date.now()) / 1000);
-            startResendCooldown(remaining);
-        }
-    } catch (error) {
-        sessionStorage.removeItem('travelnow-airline-registration');
-    }
-
-    registrationForm.addEventListener('submit', async event => {
+    document.getElementById('airline-register-form').addEventListener('submit', async event => {
         event.preventDefault();
         const button = event.submitter;
         const formData = new FormData(event.currentTarget);
+        const email = formData.get('email');
         button.disabled = true;
         try {
             const response = await fetch(API_BASE + '/airlines/register', { method: 'POST', body: formData });
-            const data = await readResponse(response);
-            pendingRegistration = {
-                email: data.email,
-                registrationId: data.registrationId,
-                resendAfter: Date.now() + 60 * 1000
-            };
-            sessionStorage.setItem('travelnow-airline-registration', JSON.stringify(pendingRegistration));
-            document.getElementById('airline-verify-email').textContent = data.email;
-            registrationForm.hidden = true;
-            verifyPanel.hidden = false;
-            document.getElementById('airline-verification-code').focus();
-            startResendCooldown(60);
-            showToast(data.message, 'success');
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Registration failed');
+            window.location.href = `airline-waiting.html?email=${encodeURIComponent(email)}`;
         } catch (error) {
             showToast(error.message, 'error');
             button.disabled = false;
-        }
-    });
-
-    verifyForm.addEventListener('submit', async event => {
-        event.preventDefault();
-        const button = document.getElementById('airline-verify-button');
-        button.disabled = true;
-        verifyMessage.textContent = '';
-        try {
-            const response = await fetch(API_BASE + '/airlines/register/verify', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    ...pendingRegistration,
-                    code: document.getElementById('airline-verification-code').value.trim()
-                })
-            });
-            const data = await readResponse(response);
-            sessionStorage.removeItem('travelnow-airline-registration');
-            window.location.href = `airline-waiting.html?email=${encodeURIComponent(pendingRegistration.email)}`;
-        } catch (error) {
-            verifyMessage.textContent = error.message;
-            button.disabled = false;
-        }
-    });
-
-    resendButton.addEventListener('click', async () => {
-        resendButton.disabled = true;
-        verifyMessage.textContent = '';
-        try {
-            const response = await fetch(API_BASE + '/airlines/register/resend', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(pendingRegistration)
-            });
-            const data = await readResponse(response);
-            verifyMessage.textContent = data.message;
-            pendingRegistration.resendAfter = Date.now() + (data.cooldown || 60) * 1000;
-            sessionStorage.setItem('travelnow-airline-registration', JSON.stringify(pendingRegistration));
-            startResendCooldown(data.cooldown || 60);
-        } catch (error) {
-            verifyMessage.textContent = error.message;
-            resendButton.disabled = false;
         }
     });
     </script>
