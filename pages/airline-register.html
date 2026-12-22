@@ -41,12 +41,13 @@
     document.getElementById('airline-register-form').addEventListener('submit', async event => {
         event.preventDefault();
         const button = event.submitter;
+        const formData = new FormData(event.currentTarget);
+        const email = formData.get('email');
         button.disabled = true;
         try {
-            const response = await fetch(API_BASE + '/airlines/register', { method: 'POST', body: new FormData(event.currentTarget) });
+            const response = await fetch(API_BASE + '/airlines/register', { method: 'POST', body: formData });
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || 'Registration failed');
-            const email = new FormData(event.currentTarget).get('email');
             window.location.href = `airline-waiting.html?email=${encodeURIComponent(email)}`;
         } catch (error) {
             showToast(error.message, 'error');
