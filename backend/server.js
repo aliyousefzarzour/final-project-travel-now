@@ -88,6 +88,7 @@ app.use('/api/chat',     require('./routes/chat'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/trip-planner', require('./routes/trip-planner'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/cron/travel-reminders', require('./routes/trip-reminders'));
 
 // =================== HEALTH ===================
 app.get('/', (req, res) => res.json({ name: 'TravelNow API', version: '1.0.0', status: 'running' }));

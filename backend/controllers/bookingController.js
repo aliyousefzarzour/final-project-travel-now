@@ -1,4 +1,4 @@
-// =================== BOOKING CONTROLLER ===================
+``
 const Booking = require('../models/Booking');
 const mongoose = require('mongoose');
 const Company = require('../models/Company');
@@ -8,6 +8,7 @@ const Post = require('../models/Post');
 const User = require('../models/User');
 const { calculatePayableAmount } = require('../services/bookingPricing');
 const { send: sendNotification } = require('./notificationController');
+const { sendEmail, bookingReceivedEmailHtml } = require('../services/emailService');
 
 function getContactInfo(value = {}) {
     return {
@@ -17,7 +18,7 @@ function getContactInfo(value = {}) {
     };
 }
 
-// Create booking
+
 exports.create = async (req, res) => {
     try {
         if (!req.body.type || !['offer', 'attraction', 'proposal'].includes(req.body.type)) {
@@ -163,6 +164,16 @@ exports.create = async (req, res) => {
             `Your booking request for "${booking.title}" is pending payment.`,
             `/pages/bookings.html`
         );
+
+        const bookingUser = await User.findById(req.user.id).select('fullName email').catch(() => null);
+        const recipientEmail = booking.contactInfo?.email || bookingUser?.email;
+        if (recipientEmail) {
+            await sendEmail(
+                recipientEmail,
+                'TravelNow Booking Received',
+                bookingReceivedEmailHtml(bookingUser?.fullName || booking.contactInfo?.name || 'Traveler', booking)
+            ).catch(error => console.error('[BookingEmail] Failed:', error.message));
+        }
 
         res.status(201).json({ message: 'Booking created and awaiting payment', booking });
     } catch (err) {

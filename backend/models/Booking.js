@@ -23,7 +23,8 @@ const bookingSchema = new mongoose.Schema({
         name: String,
         email: String,
         phone: String
-    }
+    },
+    reminderSentAt: { type: Date, default: null }
 }, { timestamps: true });
 
 bookingSchema.index(

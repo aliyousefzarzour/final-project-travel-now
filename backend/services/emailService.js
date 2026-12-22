@@ -113,4 +113,31 @@ function companyDecisionEmailHtml(companyName, approved, reason = '') {
 <div style="background:#f9f9f9;padding:14px 24px;text-align:center;color:#888;font-size:12px;">TravelNow - Egypt Tourism Platform</div></div></body></html>`;
 }
 
-module.exports = { sendEmail, verificationEmailHtml, passwordResetEmailHtml, companyDecisionEmailHtml };
+function bookingReceivedEmailHtml(name, booking) {
+  const travelDate = booking.travelDate
+    ? new Date(booking.travelDate).toLocaleDateString('en-EG', { year: 'numeric', month: 'long', day: 'numeric' })
+    : 'To be confirmed';
+  return `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;background:#f4f4f4;margin:0;padding:20px;">
+<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;">
+<div style="background:#0a1d2e;padding:28px 24px;text-align:center;"><h1 style="color:#d4af37;margin:0;">TRAVELNOW</h1><p style="color:#fff;margin:8px 0 0;">Booking Received</p></div>
+<div style="padding:28px 24px;"><p style="color:#0a1d2e;">Hello <strong>${name}</strong>,</p><p style="color:#444;line-height:1.7;">We received your booking for <strong>${booking.title}</strong>.</p><p style="color:#444;line-height:1.7;"><strong>Travel date:</strong> ${travelDate}<br><strong>Travelers:</strong> ${booking.travelers}</p><p style="color:#444;line-height:1.7;">We will also send you a reminder email <strong>3 days before the trip</strong>.</p></div>
+<div style="background:#f9f9f9;padding:14px 24px;text-align:center;color:#888;font-size:12px;">TravelNow - Egypt Tourism Platform</div></div></body></html>`;
+}
+
+function tripReminderEmailHtml(name, booking) {
+  const travelDate = new Date(booking.travelDate).toLocaleDateString('en-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+  return `<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;background:#f4f4f4;margin:0;padding:20px;">
+<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;">
+<div style="background:#0a1d2e;padding:28px 24px;text-align:center;"><h1 style="color:#d4af37;margin:0;">TRAVELNOW</h1><p style="color:#fff;margin:8px 0 0;">Trip Reminder</p></div>
+<div style="padding:28px 24px;"><p style="color:#0a1d2e;">Hello <strong>${name}</strong>,</p><p style="color:#444;line-height:1.7;">Your trip <strong>${booking.title}</strong> is coming up in <strong>3 days</strong>.</p><p style="color:#444;line-height:1.7;"><strong>Travel date:</strong> ${travelDate}<br><strong>Travelers:</strong> ${booking.travelers}</p><p style="color:#444;line-height:1.7;">Please review your booking details and get ready for an amazing journey.</p></div>
+<div style="background:#f9f9f9;padding:14px 24px;text-align:center;color:#888;font-size:12px;">TravelNow - Egypt Tourism Platform</div></div></body></html>`;
+}
+
+module.exports = {
+  sendEmail,
+  verificationEmailHtml,
+  passwordResetEmailHtml,
+  companyDecisionEmailHtml,
+  bookingReceivedEmailHtml,
+  tripReminderEmailHtml
+};
