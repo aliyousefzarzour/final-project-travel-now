@@ -108,7 +108,10 @@ exports.getPending = async (req, res) => {
 };
 
 exports.getApproved = async (req, res) => {
-    const airlines = await Airline.find({ status: 'approved', isActive: true }).sort('airlineName').catch(() => []);
+    const airlines = await Airline.find({ status: 'approved', isActive: true })
+        .select('airlineName iataCode icaoCode')
+        .sort('airlineName')
+        .catch(() => []);
     res.json({ airlines });
 };
 

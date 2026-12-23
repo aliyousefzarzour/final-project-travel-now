@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const User = require('../models/User');
 const Airline = require('../models/Airline');
 const Flight = require('../models/Flight');
+const airlineController = require('../controllers/airlineController');
 
 test('user model includes airline role', () => {
     const roleValues = User.schema.path('role').enumValues;
@@ -29,4 +30,37 @@ test('flight model stores schedule and seat capacity', () => {
     assert.equal(flight.flightNumber, 'MS123');
     assert.equal(flight.departureAirport, 'CAI');
     assert.equal(flight.arrivalAirport, 'DXB');
+});
+
+test('approved airline listing only selects public fields', async () => {
+    const originalFind = Airline.find;
+    let query;
+    let response;
+    Airline.find = filter => {
+        query = {
+            filter,
+            fields: '',
+            select(fields) {
+                this.fields = fields;
+                return this;
+            },
+            sort() {
+                return Promise.resolve([]);
+            }
+        };
+        return query;
+    };
+
+    try {
+        await airlineController.getApproved({}, {
+            json(payload) {
+                response = payload;
+            }
+        });
+        assert.deepEqual(query.filter, { status: 'approved', isActive: true });
+        assert.equal(query.fields, 'airlineName iataCode icaoCode');
+        assert.deepEqual(response, { airlines: [] });
+    } finally {
+        Airline.find = originalFind;
+    }
 });

@@ -106,6 +106,12 @@
 
     <!-- الحاوية الأساسية مع هوامش مرنة وآمنة g-3 g-md-4 لضمان ثبات العناصر -->
     <div class="container py-4 py-md-5">
+        <h2 class="section-title font-cinzel" style="color: #d4af37; font-weight: 600;">Approved Airlines & Flights</h2>
+        <p class="text-muted text-center mb-4">Browse approved airlines and scheduled flights. Flight booking and payment are not available yet.</p>
+        <div id="airline-flights-grid" class="row g-3 g-md-4 mb-5">
+            <div class="col-12"><div class="sk-card" style="height:220px"></div></div>
+        </div>
+
         <h2 class="section-title font-cinzel" style="color: #d4af37; font-weight: 600;">Available Offers & Trips</h2>
         <div id="offers-grid" class="row g-3 g-md-4 mb-5"></div>
 
@@ -211,6 +217,101 @@
         }
     }
 
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[char]);
+    }
+
+    async function loadAirlinesAndFlights() {
+        const container = document.getElementById('airline-flights-grid');
+        const [airlinesResult, flightsResult] = await Promise.allSettled([
+            fetchJson('../api/airlines'),
+            fetchJson('../api/airlines/flights/search')
+        ]);
+        const airlines = airlinesResult.status === 'fulfilled' && Array.isArray(airlinesResult.value.airlines)
+            ? airlinesResult.value.airlines
+            : [];
+        const apiFlights = flightsResult.status === 'fulfilled' && Array.isArray(flightsResult.value.flights)
+            ? flightsResult.value.flights
+            : [];
+        let demoFlights = [];
+        try {
+            const storedFlights = JSON.parse(localStorage.getItem('travelnow-demo-airline-flights') || '[]');
+            if (Array.isArray(storedFlights)) demoFlights = storedFlights;
+        } catch (_) {}
+
+        const flights = [
+            ...apiFlights.map(flight => ({ ...flight, isDemo: false })),
+            ...demoFlights.map(flight => ({
+                ...flight,
+                airlineId: { airlineName: 'Test', iataCode: '222' },
+                isDemo: true
+            }))
+        ];
+        const airlinesError = airlinesResult.status === 'rejected';
+        const flightsError = flightsResult.status === 'rejected';
+
+        if (airlinesError && flightsError) {
+            container.innerHTML = '<div class="col-12"><p class="text-center text-danger py-4">Unable to load airlines and flights. Please try again later.</p></div>';
+            return;
+        }
+
+        const airlineCards = airlines.length
+            ? airlines.map(airline => `
+                <div class="col-12 col-md-6 col-lg-4">
+                    <div class="company-card">
+                        <div class="company-body">
+                            <h4 style="color:var(--text); font-weight:600;"><i class="fas fa-plane me-2" style="color:#d4af37"></i>${escapeHtml(airline.airlineName)}</h4>
+                            <div class="text-muted small"><i class="fas fa-code me-1"></i>${escapeHtml(airline.iataCode || '-')} / ${escapeHtml(airline.icaoCode || '-')}</div>
+                        </div>
+                    </div>
+                </div>
+            `).join('')
+            : '<div class="col-12"><p class="text-center text-muted py-3">No approved airlines available at the moment.</p></div>';
+
+        const flightCards = flights.map(flight => {
+            const airlineName = flight.airlineId?.airlineName || 'Approved Airline';
+            const iataCode = flight.airlineId?.iataCode || '';
+            const departure = new Date(flight.departureDate);
+            const arrival = new Date(flight.arrivalDate);
+            const validDeparture = !Number.isNaN(departure.getTime());
+            const validArrival = !Number.isNaN(arrival.getTime());
+            const price = Number(flight.price);
+            const seats = Number(flight.availableSeats);
+            return `
+                <div class="col-12 col-md-6 col-lg-4">
+                    <div class="offer-card">
+                        <div class="offer-body">
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <h4 style="color:var(--text); font-weight:600;" class="mb-1">${escapeHtml(flight.flightNumber || 'Flight')}</h4>
+                                ${flight.isDemo ? '<span class="badge bg-warning text-dark">Demo</span>' : '<span class="badge bg-success">Scheduled</span>'}
+                            </div>
+                            <div class="text-muted small mb-3"><i class="fas fa-plane me-1" style="color:#d4af37"></i>${escapeHtml(airlineName)} ${iataCode ? `(${escapeHtml(iataCode)})` : ''}</div>
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <strong style="font-size:1.15rem">${escapeHtml(flight.departureAirport || '-')}</strong>
+                                <i class="fas fa-arrow-right text-muted"></i>
+                                <strong style="font-size:1.15rem">${escapeHtml(flight.arrivalAirport || '-')}</strong>
+                            </div>
+                            <p class="text-muted small mb-2">${validDeparture ? escapeHtml(departure.toLocaleString()) : 'Departure to be confirmed'}<br><span>${validArrival ? escapeHtml(arrival.toLocaleString()) : 'Arrival to be confirmed'}</span></p>
+                            <div class="d-flex justify-content-between align-items-center mt-auto">
+                                <span class="text-muted small"><i class="fas fa-chair me-1"></i>${Number.isFinite(seats) ? escapeHtml(seats) : '—'} seats</span>
+                                <strong style="color:#d4af37">${Number.isFinite(price) ? escapeHtml(price.toLocaleString()) : '—'} ${escapeHtml(flight.currency || 'EGP')}</strong>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        container.innerHTML = `
+            <div class="col-12"><h3 class="section-title font-cinzel">Airlines</h3></div>
+            ${airlinesError ? '<div class="col-12"><p class="text-center text-danger py-3">Unable to load approved airlines.</p></div>' : airlineCards}
+            <div class="col-12 mt-3"><h3 class="section-title font-cinzel">Scheduled Flights</h3></div>
+            ${flightsError ? '<div class="col-12"><p class="text-center text-danger py-3">Unable to load scheduled flights.</p></div>' : flights.length ? flightCards : '<div class="col-12"><p class="text-center text-muted py-3">No scheduled flights available yet.</p></div>'}
+        `;
+    }
+
     function bookOffer(id) {
         if (!Storage.get('travelnow-user')) {
             showToast('Please login to book', 'warning');
@@ -222,6 +323,7 @@
 
     // التشغيل التلقائي عند التحميل
     window.addEventListener('DOMContentLoaded', () => {
+        loadAirlinesAndFlights();
         loadOffers();
         loadCompanies();
     });
