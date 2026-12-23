@@ -7,6 +7,11 @@ const Booking = require('../models/Booking');
 const Post = require('../models/Post');
 const User = require('../models/User');
 const { getTrustedBookingPrice } = require('../services/bookingPricing');
+const {
+    reserveFlightSeats,
+    releaseFlightSeatHoldInSession
+} = require('../services/flightReservationService');
+const { send: sendNotification } = require('./notificationController');
 
 function getSandboxConfig(res) {
     try {
@@ -43,17 +48,67 @@ function buildBillingData(user, booking) {
     };
 }
 
+async function clearBookingPayment(payment, session) {
+    const filter = {
+        _id: payment.bookingId,
+        userId: payment.userId,
+        paymentId: String(payment._id),
+        status: 'pending'
+    };
+    const booking = await Booking.findOne(filter).session(session);
+    if (!booking) return;
+
+    if (booking.type === 'flight') {
+        await releaseFlightSeatHoldInSession(booking, session, payment._id);
+        return;
+    }
+
+    await Booking.updateOne(filter, { $unset: { paymentId: 1 } }, { session });
+}
+
 async function releaseFailedAttempt(payment) {
-    await Promise.all([
-        Payment.findOneAndUpdate(
-            { _id: payment._id, status: 'pending' },
-            { $set: { status: 'failed' } }
-        ),
-        Booking.findOneAndUpdate(
-            { _id: payment.bookingId, paymentId: String(payment._id), status: 'pending' },
-            { $unset: { paymentId: 1 } }
-        )
-    ]);
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(async () => {
+            const updated = await Payment.findOneAndUpdate(
+                { _id: payment._id, status: 'pending' },
+                { $set: { status: 'failed' } },
+                { new: true, session }
+            );
+            if (updated) await clearBookingPayment(payment, session);
+        });
+    } finally {
+        await session.endSession();
+    }
+}
+
+async function failPaymentAttempt(payment, status, transactionId) {
+    const session = await mongoose.startSession();
+    let updated = null;
+    try {
+        await session.withTransaction(async () => {
+            updated = await Payment.findOneAndUpdate(
+                { _id: payment._id, status: 'pending' },
+                { $set: { status, paymobTransactionId: transactionId, transactionId } },
+                { new: true, session }
+            );
+            if (updated) await clearBookingPayment(payment, session);
+        });
+    } finally {
+        await session.endSession();
+    }
+    return updated;
+}
+
+async function releaseBookingReservation(payment) {
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(async () => {
+            await clearBookingPayment(payment, session);
+        });
+    } finally {
+        await session.endSession();
+    }
 }
 
 exports.createPaymentIntent = async (req, res) => {
@@ -81,6 +136,13 @@ exports.createPaymentIntent = async (req, res) => {
         if (booking.paymentId) {
             const existingPayment = await Payment.findById(booking.paymentId);
             if (existingPayment?.status === 'pending') {
+                if (existingPayment.checkoutExpiresAt && existingPayment.checkoutExpiresAt <= new Date()) {
+                    await releaseFailedAttempt(existingPayment);
+                    return res.status(409).json({
+                        code: 'PAYMENT_CHECKOUT_EXPIRED',
+                        message: 'The previous Paymob checkout expired. Review the booking status and retry.'
+                    });
+                }
                 return res.status(409).json({
                     code: 'PAYMENT_ALREADY_PENDING',
                     message: 'A checkout has already been created for this booking'
@@ -141,6 +203,25 @@ exports.createPaymentIntent = async (req, res) => {
         if (!lockedBooking) {
             await Payment.deleteOne({ _id: payment._id });
             return res.status(409).json({ message: 'Booking is already being paid or is no longer eligible' });
+        }
+
+        if (lockedBooking.type === 'flight') {
+            try {
+                await reserveFlightSeats(lockedBooking._id, payment._id);
+            } catch (error) {
+                await releaseFailedAttempt(payment);
+                if (['FLIGHT_SOLD_OUT', 'FLIGHT_NOT_AVAILABLE'].includes(error.message)) {
+                    return res.status(409).json({
+                        message: error.message === 'FLIGHT_SOLD_OUT'
+                            ? 'Not enough seats remain for this flight'
+                            : 'This flight is no longer available'
+                    });
+                }
+                if (error.message === 'FLIGHT_BOOKING_NOT_ELIGIBLE') {
+                    return res.status(409).json({ message: 'Flight booking is no longer eligible for payment' });
+                }
+                throw error;
+            }
         }
 
         const returnUrl = new URL(sandbox.returnUrl);
@@ -261,10 +342,7 @@ exports.paymobCallback = async (req, res) => {
         if (payment.status !== 'pending') {
             if (payment.paymobTransactionId === transactionId) {
                 if (payment.status === 'failed' || payment.status === 'cancelled') {
-                    await Booking.findOneAndUpdate(
-                        { _id: payment.bookingId, paymentId: String(payment._id), status: 'pending' },
-                        { $unset: { paymentId: 1 } }
-                    );
+                    await releaseBookingReservation(payment);
                 }
                 return res.json({ received: true, duplicate: true });
             }
@@ -282,18 +360,11 @@ exports.paymobCallback = async (req, res) => {
 
         if (!verifiedSuccess) {
             const status = transaction.is_voided === true ? 'cancelled' : 'failed';
-            const updated = await Payment.findOneAndUpdate(
-                { _id: payment._id, status: 'pending' },
-                { $set: { status, paymobTransactionId: transactionId, transactionId } },
-                { new: true }
-            );
+            const updated = await failPaymentAttempt(payment, status, transactionId);
             if (updated) {
-                await Booking.findOneAndUpdate(
-                    { _id: payment.bookingId, paymentId: String(payment._id), status: 'pending' },
-                    { $unset: { paymentId: 1 } }
-                );
+                return res.json({ received: true, status });
             }
-            return res.json({ received: true, status });
+            return res.status(409).json({ message: 'Payment attempt is no longer pending' });
         }
 
         const session = await mongoose.startSession();
@@ -336,6 +407,9 @@ exports.paymobCallback = async (req, res) => {
                     { new: true, session }
                 );
                 if (!booking) throw new Error('BOOKING_NOT_ELIGIBLE');
+                if (booking.type === 'flight' && !booking.seatsReserved) {
+                    throw new Error('FLIGHT_SEAT_HOLD_MISSING');
+                }
 
                 if (booking.type === 'proposal') {
                     const post = await Post.findOneAndUpdate(
@@ -364,7 +438,7 @@ exports.paymobCallback = async (req, res) => {
         if (['PAYMENT_ATTEMPT_ALREADY_PROCESSED', 'PAYMENT_ATTEMPT_NOT_PENDING'].includes(error.message)) {
             return res.status(409).json({ message: 'Payment attempt is no longer pending' });
         }
-        if (['BOOKING_NOT_ELIGIBLE', 'PROPOSAL_NOT_ELIGIBLE'].includes(error.message)) {
+        if (['BOOKING_NOT_ELIGIBLE', 'PROPOSAL_NOT_ELIGIBLE', 'FLIGHT_SEAT_HOLD_MISSING'].includes(error.message)) {
             return res.status(409).json({ message: 'Booking is no longer eligible for payment' });
         }
         console.error('Paymob callback processing failed:', error.message);
@@ -375,20 +449,36 @@ exports.paymobCallback = async (req, res) => {
 async function sendVerifiedReceipt(payment) {
     try {
         const [booking, payer] = await Promise.all([
-            Booking.findById(payment.bookingId).populate('companyId'),
+            Booking.findById(payment.bookingId)
+                .populate('companyId')
+                .populate({
+                    path: 'flightId',
+                    select: 'flightNumber departureAirport arrivalAirport departureDate',
+                    populate: { path: 'airlineId', select: 'airlineName whatsapp userId' }
+                }),
             User.findById(payment.userId).select('fullName')
         ]);
-        if (!booking?.companyId?.whatsapp) return;
+        const recipient = booking?.companyId || booking?.flightId?.airlineId;
+        if (booking?.flightId?.airlineId?.userId) {
+            await sendNotification(
+                booking.flightId.airlineId.userId,
+                'booking',
+                'Flight booking confirmed',
+                `A passenger booking for ${booking.flightId.flightNumber} has been paid.`,
+                '/pages/airline-dashboard.html'
+            );
+        }
+        if (!recipient?.whatsapp) return;
 
         const wa = require('../services/whatsappService');
         await wa.sendPaymentReceipt(
-            booking.companyId.whatsapp,
-            booking.companyId.companyName,
+            recipient.whatsapp,
+            recipient.companyName || recipient.airlineName,
             {
                 userName: payer?.fullName || 'Traveler',
                 amount: payment.amount,
                 bookingRef: `TRV-${payment._id.toString().slice(-8).toUpperCase()}`,
-                destination: booking.title || '',
+                destination: booking.title || booking.flightId?.flightNumber || '',
                 date: new Date().toLocaleDateString('en-GB')
             }
         );
@@ -409,9 +499,17 @@ exports.getBookingPaymentStatus = async (req, res) => {
         });
         if (!booking) return res.status(404).json({ message: 'Booking not found' });
 
-        const payment = booking.paymentId
+        let payment = booking.paymentId
             ? await Payment.findById(booking.paymentId)
             : await Payment.findOne({ bookingId: booking._id, gateway: 'paymob' }).sort('-createdAt');
+        if (
+            payment?.status === 'pending' &&
+            payment.checkoutExpiresAt &&
+            payment.checkoutExpiresAt <= new Date()
+        ) {
+            await releaseFailedAttempt(payment);
+            payment = await Payment.findById(payment._id);
+        }
         return res.json({
             bookingId: String(booking._id),
             status: payment?.status || (booking.status === 'cancelled' ? 'cancelled' : 'pending'),

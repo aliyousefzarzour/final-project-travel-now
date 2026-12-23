@@ -106,7 +106,29 @@
     <!-- الحاوية الأساسية مع هوامش مرنة وآمنة g-3 g-md-4 لضمان ثبات العناصر -->
     <div class="container py-4 py-md-5">
         <h2 id="airline-flights" class="section-title font-cinzel" style="color: #d4af37; font-weight: 600; scroll-margin-top: 100px;">Approved Airlines & Flights</h2>
-        <p class="text-muted text-center mb-4">Browse approved airlines and scheduled flights. Flight booking and payment are not available yet.</p>
+        <p class="text-muted text-center mb-4">Search scheduled flights and book EGP fares. Payments use Paymob Sandbox only; no real charges are processed.</p>
+        <form id="flight-search-form" class="row g-3 align-items-end mb-4 p-3 rounded" style="background:rgba(255,255,255,.04); border:1px solid rgba(212,175,55,.2)">
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label class="form-label" for="flight-departure">From (airport code)</label>
+                <input id="flight-departure" name="departureAirport" class="form-control" maxlength="3" pattern="[A-Za-z]{3}" placeholder="CAI">
+            </div>
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label class="form-label" for="flight-arrival">To (airport code)</label>
+                <input id="flight-arrival" name="arrivalAirport" class="form-control" maxlength="3" pattern="[A-Za-z]{3}" placeholder="HRG">
+            </div>
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label class="form-label" for="flight-date">Departure date</label>
+                <input id="flight-date" name="departureDate" type="date" class="form-control">
+            </div>
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label class="form-label" for="flight-passengers">Passengers</label>
+                <input id="flight-passengers" name="travelers" type="number" class="form-control" min="1" max="50" value="1" required>
+            </div>
+            <div class="col-12 col-lg-2 d-flex gap-2">
+                <button type="submit" class="btn btn-gold flex-grow-1"><i class="fas fa-search"></i> Search</button>
+                <button type="reset" class="btn btn-outline-light" aria-label="Clear flight search"><i class="fas fa-rotate-left"></i></button>
+            </div>
+        </form>
         <div id="airline-flights-grid" class="row g-3 g-md-4 mb-5">
             <div class="col-12"><div class="sk-card" style="height:220px"></div></div>
         </div>
@@ -137,11 +159,17 @@
         })[char]);
     }
 
-    async function loadAirlinesAndFlights() {
+    async function loadAirlinesAndFlights(filters = {}) {
         const container = document.getElementById('airline-flights-grid');
+        const searchParams = new URLSearchParams();
+        ['departureAirport', 'arrivalAirport', 'departureDate'].forEach(key => {
+            if (filters[key]) searchParams.set(key, filters[key]);
+        });
+        const flightsUrl = '../api/airlines/flights/search' +
+            (searchParams.toString() ? '?' + searchParams.toString() : '');
         const [airlinesResult, flightsResult] = await Promise.allSettled([
             fetchJson('../api/airlines'),
-            fetchJson('../api/airlines/flights/search')
+            fetchJson(flightsUrl)
         ]);
         const airlines = airlinesResult.status === 'fulfilled' && Array.isArray(airlinesResult.value.airlines)
             ? airlinesResult.value.airlines
@@ -193,6 +221,30 @@
             const validArrival = !Number.isNaN(arrival.getTime());
             const price = Number(flight.price);
             const seats = Number(flight.availableSeats);
+            const travelers = Number(document.getElementById('flight-passengers').value);
+            const currency = String(flight.currency || 'EGP').toUpperCase();
+            const hasFutureDeparture = validDeparture && departure > new Date();
+            const canBook = !flight.isDemo
+                && /^[a-f\d]{24}$/i.test(String(flight._id || ''))
+                && currency === 'EGP'
+                && Number.isInteger(travelers)
+                && travelers > 0
+                && Number.isFinite(seats)
+                && seats >= travelers
+                && Number.isFinite(price)
+                && price >= 0
+                && hasFutureDeparture;
+            const buttonLabel = flight.isDemo
+                ? 'Demo flight'
+                : currency !== 'EGP'
+                    ? 'EGP payment required'
+                    : !Number.isFinite(seats) || seats < travelers
+                        ? 'Not enough seats'
+                        : !hasFutureDeparture
+                            ? 'Departure unavailable'
+                            : !Number.isFinite(price) || price < 0
+                                ? 'Unavailable'
+                        : 'Book now';
             return `
                 <div class="col-12 col-md-6 col-lg-4">
                     <div class="offer-card">
@@ -210,8 +262,11 @@
                             <p class="text-muted small mb-2">${validDeparture ? escapeHtml(departure.toLocaleString()) : 'Departure to be confirmed'}<br><span>${validArrival ? escapeHtml(arrival.toLocaleString()) : 'Arrival to be confirmed'}</span></p>
                             <div class="d-flex justify-content-between align-items-center mt-auto">
                                 <span class="text-muted small"><i class="fas fa-chair me-1"></i>${Number.isFinite(seats) ? escapeHtml(seats) : '—'} seats</span>
-                                <strong style="color:#d4af37">${Number.isFinite(price) ? escapeHtml(price.toLocaleString()) : '—'} ${escapeHtml(flight.currency || 'EGP')}</strong>
+                                <strong style="color:#d4af37">${Number.isFinite(price) ? escapeHtml(price.toLocaleString()) : '—'} ${escapeHtml(currency)}</strong>
                             </div>
+                            <button type="button" class="btn btn-gold w-100 mt-3 flight-book-btn" data-flight-index="${flights.indexOf(flight)}" ${canBook ? '' : 'disabled'}>
+                                <i class="fas fa-ticket-alt"></i> ${buttonLabel}
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -224,9 +279,50 @@
             <div class="col-12 mt-3"><h3 class="section-title font-cinzel">Scheduled Flights</h3></div>
             ${flightsError ? '<div class="col-12"><p class="text-center text-danger py-3">Unable to load scheduled flights.</p></div>' : flights.length ? flightCards : '<div class="col-12"><p class="text-center text-muted py-3">No scheduled flights available yet.</p></div>'}
         `;
+
+        container.querySelectorAll('.flight-book-btn:not(:disabled)').forEach(button => {
+            button.addEventListener('click', () => {
+                const flight = flights[Number(button.dataset.flightIndex)];
+                const travelers = Number(document.getElementById('flight-passengers').value);
+                const currentUser = Storage.get('travelnow-user');
+                const returnTo = `payment.html?flightId=${encodeURIComponent(flight._id)}&travelers=${travelers}`;
+
+                if (!currentUser) {
+                    window.location.href = 'login.html?type=tourist&returnTo=' + encodeURIComponent(returnTo);
+                    return;
+                }
+                if (currentUser.role !== 'tourist') {
+                    showToast('Sign in with a traveler account to book a flight.', 'warning');
+                    return;
+                }
+                window.location.href = returnTo;
+            });
+        });
     }
 
-    // التشغيل التلقائي عند التحميل
+    document.getElementById('flight-search-form').addEventListener('submit', event => {
+        event.preventDefault();
+        const formData = new FormData(event.currentTarget);
+        const departureAirport = String(formData.get('departureAirport') || '').trim().toUpperCase();
+        const arrivalAirport = String(formData.get('arrivalAirport') || '').trim().toUpperCase();
+        const departureDate = String(formData.get('departureDate') || '');
+        const travelers = Number(formData.get('travelers'));
+        if (!Number.isInteger(travelers) || travelers < 1 || travelers > 50) {
+            showToast('Choose between 1 and 50 passengers.', 'warning');
+            return;
+        }
+        if ((departureAirport && !/^[A-Z]{3}$/.test(departureAirport)) ||
+            (arrivalAirport && !/^[A-Z]{3}$/.test(arrivalAirport))) {
+            showToast('Airport codes must contain three letters.', 'warning');
+            return;
+        }
+        loadAirlinesAndFlights({ departureAirport, arrivalAirport, departureDate });
+    });
+
+    document.getElementById('flight-search-form').addEventListener('reset', () => {
+        window.setTimeout(() => loadAirlinesAndFlights(), 0);
+    });
+
     window.addEventListener('DOMContentLoaded', () => {
         loadAirlinesAndFlights();
     });

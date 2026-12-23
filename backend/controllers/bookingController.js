@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const Company = require('../models/Company');
 const Offer = require('../models/Offer');
 const Attraction = require('../models/Attraction');
+const Flight = require('../models/Flight');
 const Post = require('../models/Post');
 const User = require('../models/User');
 const { calculatePayableAmount } = require('../services/bookingPricing');
@@ -21,10 +22,10 @@ function getContactInfo(value = {}) {
 
 exports.create = async (req, res) => {
     try {
-        if (!req.body.type || !['offer', 'attraction', 'proposal'].includes(req.body.type)) {
+        if (!req.body.type || !['offer', 'attraction', 'proposal', 'flight'].includes(req.body.type)) {
             return res.status(400).json({ message: 'Booking type is required' });
         }
-        if (['amount', 'currency', 'status', 'paymentId', 'companyId', 'title'].some(field => field in req.body)) {
+        if (['amount', 'currency', 'status', 'paymentId', 'companyId', 'title', 'unitPrice', 'seatsReserved'].some(field => field in req.body)) {
             return res.status(400).json({ message: 'Booking price, status, title, and payment fields are server-managed' });
         }
         const travelers = Number(req.body.travelers ?? 1);
@@ -47,6 +48,8 @@ exports.create = async (req, res) => {
         let proposalPostId;
         let proposalId;
         let basePrice;
+        let flight;
+        let unitPrice;
 
         if (req.body.type === 'offer') {
             if (!req.body.offerId) return res.status(400).json({ message: 'offerId is required' });
@@ -96,6 +99,33 @@ exports.create = async (req, res) => {
             proposalId = proposal._id;
             duplicateFilter.proposalPostId = post._id;
             duplicateFilter.proposalId = proposal._id;
+        } else if (req.body.type === 'flight') {
+            if (req.user.role !== 'tourist') {
+                return res.status(403).json({ message: 'Only tourist accounts can book flights' });
+            }
+            if (!req.body.flightId || !mongoose.Types.ObjectId.isValid(req.body.flightId)) {
+                return res.status(400).json({ message: 'A valid flightId is required' });
+            }
+            flight = await Flight.findOne({
+                _id: req.body.flightId,
+                isActive: true,
+                status: 'scheduled',
+                departureDate: { $gt: new Date() }
+            }).populate('airlineId', 'airlineName status isActive');
+            if (!flight || flight.airlineId?.status !== 'approved' || !flight.airlineId?.isActive) {
+                return res.status(404).json({ message: 'Approved scheduled flight not found' });
+            }
+            if (flight.currency !== 'EGP') {
+                return res.status(409).json({ message: 'Flight checkout currently supports EGP fares only' });
+            }
+            if (flight.availableSeats < travelers) {
+                return res.status(409).json({ message: 'Not enough seats are available for this flight' });
+            }
+            travelDate = flight.departureDate;
+            unitPrice = Number(flight.price);
+            basePrice = unitPrice;
+            title = `${flight.flightNumber}: ${flight.departureAirport} to ${flight.arrivalAirport} - ${flight.airlineId.airlineName}`.slice(0, 120);
+            duplicateFilter.flightId = flight._id;
         } else {
             if (!req.body.attractionId) return res.status(400).json({ message: 'attractionId is required' });
             if (!mongoose.Types.ObjectId.isValid(req.body.attractionId)) {
@@ -133,7 +163,10 @@ exports.create = async (req, res) => {
             attractionId: req.body.type === 'attraction' ? req.body.attractionId : undefined,
             proposalPostId,
             proposalId,
+            flightId: req.body.type === 'flight' ? flight._id : undefined,
             travelers,
+            unitPrice,
+            seatsReserved: false,
             amount,
             currency: 'EGP',
             status: 'pending',
@@ -190,6 +223,7 @@ exports.getMyBookings = async (req, res) => {
         const bookings = await Booking.find({ userId: req.user.id })
             .populate('offerId')
             .populate('attractionId')
+            .populate({ path: 'flightId', select: 'flightNumber departureAirport arrivalAirport departureDate arrivalDate currency', populate: { path: 'airlineId', select: 'airlineName iataCode' } })
             .populate('companyId', 'companyName email governorate verified ministry rating reviews userId')
             .sort('-createdAt')
             .catch(() => []);
@@ -226,11 +260,13 @@ exports.getById = async (req, res) => {
             ? await Booking.findById(req.params.id)
                 .populate('offerId')
                 .populate('attractionId')
+                .populate({ path: 'flightId', select: 'flightNumber departureAirport arrivalAirport departureDate arrivalDate currency', populate: { path: 'airlineId', select: 'airlineName iataCode' } })
                 .populate('companyId', 'companyName email governorate verified ministry rating reviews userId')
                 .catch(() => null)
             : await Booking.findOne({ _id: req.params.id, userId: req.user.id })
                 .populate('offerId')
                 .populate('attractionId')
+                .populate({ path: 'flightId', select: 'flightNumber departureAirport arrivalAirport departureDate arrivalDate currency', populate: { path: 'airlineId', select: 'airlineName iataCode' } })
                 .populate('companyId', 'companyName email governorate verified ministry rating reviews userId')
                 .catch(() => null);
         if (!booking) return res.status(404).json({ message: 'Booking not found' });
@@ -253,7 +289,7 @@ exports.getAll = async (req, res) => {
 // Update booking (owner or admin)
 exports.update = async (req, res) => {
     try {
-        if (['amount', 'currency', 'paymentId', 'status'].some(field => field in req.body)) {
+        if (['amount', 'currency', 'paymentId', 'status', 'type', 'flightId', 'unitPrice', 'seatsReserved'].some(field => field in req.body)) {
             return res.status(400).json({ message: 'Booking price, payment, and status fields cannot be changed here' });
         }
         const filter = req.user.role === 'admin'
@@ -262,11 +298,14 @@ exports.update = async (req, res) => {
 
         const booking = await Booking.findOne(filter).catch(() => null);
         if (!booking) return res.status(404).json({ message: 'Booking not found' });
-        if (booking.paymentId) {
+        if (booking.paymentId || booking.seatsReserved) {
             return res.status(409).json({ message: 'Bookings with an active checkout cannot be changed' });
         }
         if (booking.status === 'cancelled') {
             return res.status(409).json({ message: 'Cancelled bookings cannot be updated' });
+        }
+        if (booking.type === 'flight' && ['travelDate', 'travelers', 'title'].some(field => field in req.body)) {
+            return res.status(409).json({ message: 'Flight details cannot be changed; cancel and rebook instead' });
         }
 
         if (req.body.travelDate) {
@@ -293,6 +332,7 @@ exports.update = async (req, res) => {
             type: booking.type,
             offerId: booking.offerId || undefined,
             attractionId: booking.attractionId || undefined,
+            flightId: booking.flightId || undefined,
             travelDate: booking.travelDate,
             status: { $ne: 'cancelled' }
         }).catch(() => null);
@@ -304,6 +344,7 @@ exports.update = async (req, res) => {
         const updated = await Booking.findById(booking._id)
             .populate('offerId')
             .populate('attractionId')
+            .populate({ path: 'flightId', select: 'flightNumber departureAirport arrivalAirport departureDate arrivalDate currency', populate: { path: 'airlineId', select: 'airlineName iataCode' } })
             .populate('companyId', 'companyName email governorate verified ministry rating reviews userId')
             .catch(() => null);
         res.json({ message: 'Booking updated', booking: updated || booking });
@@ -316,7 +357,7 @@ exports.update = async (req, res) => {
 exports.cancel = async (req, res) => {
     try {
         const booking = await Booking.findOneAndUpdate(
-            { _id: req.params.id, userId: req.user.id, status: 'pending', paymentId: null },
+            { _id: req.params.id, userId: req.user.id, status: 'pending', paymentId: null, seatsReserved: { $ne: true } },
             { status: 'cancelled' },
             { new: true }
         );
@@ -346,10 +387,15 @@ exports.remove = async (req, res) => {
             : { _id: req.params.id, userId: req.user.id };
         const existing = await Booking.findOne(filter);
         if (!existing) return res.status(404).json({ message: 'Booking not found' });
-        if (existing.status !== 'pending' || existing.paymentId) {
+        if (existing.status !== 'pending' || existing.paymentId || existing.seatsReserved) {
             return res.status(409).json({ message: 'Paid or active-checkout bookings cannot be deleted' });
         }
-        const booking = await Booking.findOneAndDelete({ ...filter, status: 'pending', paymentId: null });
+        const booking = await Booking.findOneAndDelete({
+            ...filter,
+            status: 'pending',
+            paymentId: null,
+            seatsReserved: { $ne: true }
+        });
         if (!booking) return res.status(404).json({ message: 'Booking not found' });
         res.json({ message: 'Booking deleted' });
     } catch (err) {

@@ -1,13 +1,14 @@
 // =================== DATABASE CONNECTION ===================
 const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const { MongoMemoryReplSet } = require('mongodb-memory-server');
 const config = require('../config');
 
 let memoryServer = null;
 
 async function createLocalMongoInstance() {
     try {
-        memoryServer = await MongoMemoryServer.create({
+        memoryServer = await MongoMemoryReplSet.create({
+            replSet: { count: 1 },
             instance: { dbName: 'travelnow' },
             binary: { version: '7.0.14' }
         });
@@ -30,13 +31,14 @@ const connectDB = async () => {
         mongoUri = await createLocalMongoInstance();
     }
 
+    let connected = false;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
             await mongoose.connect(mongoUri, {
                 serverSelectionTimeoutMS: 10000
             });
-            console.log('MongoDB connected successfully');
-            return true;
+            connected = true;
+            break;
         } catch (err) {
             console.error(`MongoDB connection attempt ${attempt}/${maxAttempts} failed:`, err.message);
 
@@ -46,8 +48,27 @@ const connectDB = async () => {
         }
     }
 
+    if (connected) {
+        try {
+            await require('./migrateBookingIndexes')();
+            console.log('MongoDB connected successfully');
+            return true;
+        } catch (err) {
+            console.error('Booking index migration failed:', err.message);
+            await mongoose.disconnect();
+        }
+    }
+
     console.warn('Running in demo/degraded mode without a database connection');
     return false;
+};
+
+connectDB.close = async () => {
+    await mongoose.disconnect();
+    if (memoryServer) {
+        await memoryServer.stop();
+        memoryServer = null;
+    }
 };
 
 module.exports = connectDB;

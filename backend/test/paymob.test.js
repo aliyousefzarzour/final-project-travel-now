@@ -9,6 +9,8 @@ const Payment = require('../models/Payment');
 const Booking = require('../models/Booking');
 const Offer = require('../models/Offer');
 const User = require('../models/User');
+const Flight = require('../models/Flight');
+const Airline = require('../models/Airline');
 
 const TEST_HMAC_SECRET = 'sandbox_hmac_secret_for_unit_tests_only_123456';
 const TEST_CONFIG = {
@@ -90,7 +92,7 @@ function signatureFor(callback) {
         .digest('hex');
 }
 
-function mockSuccessfulCallbackModels(t, status = 'pending') {
+function mockSuccessfulCallbackModels(t, status = 'pending', bookingType = 'offer') {
     const payment = {
         _id: 'payment-record',
         userId: '507f1f77bcf86cd799439011',
@@ -108,7 +110,10 @@ function mockSuccessfulCallbackModels(t, status = 'pending') {
         _id: 'booking-record',
         userId: payment.userId,
         paymentId: payment._id,
-        type: 'offer',
+        type: bookingType,
+        flightId: bookingType === 'flight' ? 'flight-record' : undefined,
+        travelers: 2,
+        seatsReserved: bookingType === 'flight',
         status: 'pending'
     };
     let paymentUpdates = 0;
@@ -121,12 +126,26 @@ function mockSuccessfulCallbackModels(t, status = 'pending') {
         Object.assign(payment, update.$set || {});
         return payment;
     });
+    patch(t, Booking, 'findOne', () => ({ session: async () => booking }));
+    patch(t, Booking, 'updateOne', async (_filter, update) => {
+        Object.assign(booking, update.$set || {});
+        return { matchedCount: 1 };
+    });
     patch(t, Booking, 'findOneAndUpdate', async (_filter, update) => {
         bookingUpdates += 1;
         Object.assign(booking, update.$set || {});
+        if (update.$unset) {
+            Object.keys(update.$unset).forEach(key => { delete booking[key]; });
+        }
         return booking;
     });
-    patch(t, Booking, 'findById', () => ({ populate: async () => ({ companyId: null }) }));
+    patch(t, Flight, 'updateOne', async (_filter, update) => {
+        return { matchedCount: 1, update };
+    });
+    patch(t, Booking, 'findById', () => ({
+        populate() { return this; },
+        then(resolve) { return resolve({ companyId: null }); }
+    }));
     patch(t, User, 'findById', () => ({ select: async () => null }));
     patch(t, mongoose, 'startSession', async () => ({
         withTransaction: async callback => callback(),
@@ -340,6 +359,90 @@ test('payment initialization derives amount from the owned booking offer and ret
     assert.equal(updates.length, 2);
 });
 
+test('flight payment reserves inventory before creating the Paymob checkout', async t => {
+    configureSandbox(t);
+    const userId = '507f1f77bcf86cd799439011';
+    const booking = {
+        _id: '507f1f77bcf86cd799439013',
+        userId,
+        flightId: '507f1f77bcf86cd799439014',
+        type: 'flight',
+        title: 'MS123: CAI to HRG',
+        travelers: 2,
+        unitPrice: 1000,
+        amount: 2380,
+        currency: 'EGP',
+        status: 'pending',
+        paymentId: null,
+        seatsReserved: false,
+        contactInfo: { name: 'Test Traveler', phone: '+201000000000' }
+    };
+    const flight = {
+        _id: booking.flightId,
+        airlineId: '507f1f77bcf86cd799439015',
+        price: 1000,
+        currency: 'EGP',
+        isActive: true,
+        status: 'scheduled',
+        departureDate: new Date(Date.now() + 86400000),
+        availableSeats: 5
+    };
+    const airline = { status: 'approved', isActive: true };
+    const payment = { _id: 'payment-record' };
+    const queryResult = value => ({
+        session: async () => value,
+        then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); }
+    });
+
+    patch(t, Booking, 'findOne', () => queryResult(booking));
+    patch(t, Booking, 'findOneAndUpdate', async (_filter, update) => {
+        Object.assign(booking, update.$set || {});
+        return booking;
+    });
+    patch(t, Booking, 'updateOne', async (_filter, update) => {
+        Object.assign(booking, update.$set || {});
+        return { modifiedCount: 1 };
+    });
+    patch(t, Flight, 'findOne', () => queryResult(flight));
+    patch(t, Flight, 'updateOne', async (_filter, update) => {
+        flight.availableSeats += update.$inc.availableSeats;
+        return { modifiedCount: 1 };
+    });
+    patch(t, Airline, 'findOne', () => queryResult(airline));
+    patch(t, User, 'findById', () => ({
+        select: async () => ({ fullName: 'Test Traveler', email: 'traveler@example.test', phone: '' })
+    }));
+    patch(t, Payment, 'create', async data => {
+        assert.equal(data.amountCents, 238000);
+        return payment;
+    });
+    patch(t, Payment, 'findOneAndUpdate', async () => payment);
+    patch(t, mongoose, 'startSession', async () => ({
+        withTransaction: async callback => callback(),
+        endSession: async () => {}
+    }));
+    patch(t, paymob, 'createIntention', async payload => {
+        assert.equal(flight.availableSeats, 3);
+        assert.equal(booking.seatsReserved, true);
+        assert.equal(payload.amount, 238000);
+        return {
+            id: 'flight-intention-id',
+            intention_order_id: 217503755,
+            client_secret: 'flight_checkout_secret'
+        };
+    });
+
+    const res = response();
+    await paymentController.createPaymentIntent(request({ bookingId: booking._id }), res);
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(booking.paymentId, payment._id);
+    assert.equal(booking.seatsReserved, true);
+    assert.equal(flight.availableSeats, 3);
+    assert.equal(res.body.amount, 2380);
+    assert.equal(res.body.currency, 'EGP');
+});
+
 test('client-forged confirmation is rejected and never touches payment or booking models', async t => {
     patch(t, Payment, 'create', async () => assert.fail('Forged confirmation must not create a payment'));
     patch(t, Booking, 'findByIdAndUpdate', async () => assert.fail('Forged confirmation must not confirm a booking'));
@@ -417,6 +520,40 @@ test('voided Paymob transactions are recorded as cancelled and never confirm the
     assert.equal(cancelledRes.body.status, 'cancelled');
     assert.equal(cancelledState.payment.status, 'cancelled');
     assert.equal(cancelledState.booking.status, 'pending');
+});
+
+test('failed flight payment releases held seats while keeping the booking unpaid', async t => {
+    configureSandbox(t);
+    const state = mockSuccessfulCallbackModels(t, 'pending', 'flight');
+    const failure = transactionCallback({ success: false });
+    const res = response();
+
+    await paymentController.paymobCallback({
+        body: failure,
+        query: { hmac: signatureFor(failure) }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(state.payment.status, 'failed');
+    assert.equal(state.booking.status, 'pending');
+    assert.equal(state.booking.seatsReserved, false);
+});
+
+test('verified flight payment confirms only a booking with its seat hold intact', async t => {
+    configureSandbox(t);
+    const state = mockSuccessfulCallbackModels(t, 'pending', 'flight');
+    const callback = transactionCallback();
+    const res = response();
+
+    await paymentController.paymobCallback({
+        body: callback,
+        query: { hmac: signatureFor(callback) }
+    }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.status, 'succeeded');
+    assert.equal(state.booking.status, 'confirmed');
+    assert.equal(state.booking.seatsReserved, true);
 });
 
 test('verified success atomically confirms booking and duplicate callbacks are idempotent', async t => {

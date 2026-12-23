@@ -1,6 +1,8 @@
 const Airline = require('../models/Airline');
 const Flight = require('../models/Flight');
+const Booking = require('../models/Booking');
 const User = require('../models/User');
+const mongoose = require('mongoose');
 const { sendEmail, airlineDecisionEmailHtml } = require('../services/emailService');
 
 function filePath(req, fieldName) {
@@ -294,20 +296,45 @@ exports.searchFlights = async (req, res) => {
         if (arrivalAirport) filter.arrivalAirport = arrivalAirport;
         if (req.query.departureDate) {
             const date = new Date(String(req.query.departureDate));
-            if (!Number.isNaN(date.getTime())) {
-                const start = new Date(date);
-                start.setHours(0, 0, 0, 0);
-                const end = new Date(date);
-                end.setHours(23, 59, 59, 999);
-                filter.departureDate = { $gte: start, $lte: end };
-            }
+            if (Number.isNaN(date.getTime())) return res.status(400).json({ message: 'A valid departure date is required' });
+            const start = new Date(date);
+            start.setHours(0, 0, 0, 0);
+            const end = new Date(date);
+            end.setHours(23, 59, 59, 999);
+            filter.departureDate = { $gte: start, $lte: end };
         }
-        const flights = await Flight.find(filter).populate('airlineId', 'airlineName iataCode logo status').sort('departureDate');
+        const flights = await Flight.find(filter)
+            .populate('airlineId', 'airlineName iataCode logo status isActive')
+            .sort('departureDate');
         res.json({
-            flights: flights.filter(flight => flight.airlineId?.status === 'approved')
+            flights: flights.filter(flight =>
+                flight.airlineId?.status === 'approved' && flight.airlineId?.isActive
+            )
         });
     } catch (error) {
         res.status(500).json({ message: 'Unable to search flights', error: error.message });
+    }
+};
+
+exports.getPublicFlight = async (req, res) => {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        return res.status(400).json({ message: 'Invalid flight id' });
+    }
+
+    try {
+        const flight = await Flight.findOne({
+            _id: req.params.id,
+            isActive: true,
+            status: 'scheduled',
+            departureDate: { $gt: new Date() },
+            availableSeats: { $gt: 0 }
+        }).populate('airlineId', 'airlineName iataCode logo status isActive');
+        if (!flight || flight.airlineId?.status !== 'approved' || !flight.airlineId?.isActive) {
+            return res.status(404).json({ message: 'Scheduled flight not found' });
+        }
+        return res.json({ flight });
+    } catch (error) {
+        return res.status(500).json({ message: 'Unable to load flight details' });
     }
 };
 
@@ -316,6 +343,30 @@ exports.listMyFlights = async (req, res) => {
     if (!airline) return res.status(403).json({ message: 'Approved airline account required' });
     const flights = await Flight.find({ airlineId: airline._id }).sort('-departureDate');
     res.json({ flights, airline });
+};
+
+exports.listMyBookings = async (req, res) => {
+    const airline = await getOwnAirline(req.user.id);
+    if (!airline) return res.status(403).json({ message: 'Approved airline account required' });
+
+    try {
+        const flights = await Flight.find({ airlineId: airline._id }).select('_id');
+        const bookings = await Booking.find({
+            flightId: { $in: flights.map(flight => flight._id) },
+            $or: [{ status: 'confirmed' }, { seatsReserved: true }]
+        })
+            .populate('userId', 'fullName email phone')
+            .populate({
+                path: 'flightId',
+                select: 'flightNumber departureAirport arrivalAirport departureDate arrivalDate',
+                populate: { path: 'airlineId', select: 'airlineName iataCode' }
+            })
+            .sort('-createdAt');
+        return res.json({ bookings, airline });
+    } catch (error) {
+        console.error('[Airline Bookings] Failed:', error.message);
+        return res.status(500).json({ message: 'Unable to load flight bookings' });
+    }
 };
 
 exports.createFlight = async (req, res) => {
@@ -371,6 +422,18 @@ exports.updateFlight = async (req, res) => {
     const flight = await Flight.findOne({ _id: req.params.id, airlineId: airline._id });
     if (!flight) return res.status(404).json({ message: 'Flight not found' });
 
+    const hasBookings = await Booking.exists({
+        flightId: flight._id,
+        status: { $in: ['pending', 'confirmed'] }
+    });
+    const scheduleFields = [
+        'departureAirport', 'arrivalAirport', 'departureDate', 'arrivalDate',
+        'availableSeats', 'currency', 'status', 'isActive'
+    ];
+    if (hasBookings && scheduleFields.some(field => field in req.body)) {
+        return res.status(409).json({ message: 'Flight schedule and seat capacity cannot change while bookings exist' });
+    }
+
     if (req.body.flightNumber !== undefined) {
         flight.flightNumber = String(req.body.flightNumber).trim().toUpperCase();
         if (!/^[A-Z0-9]{2,8}$/.test(flight.flightNumber)) return res.status(400).json({ message: 'A valid flight number is required' });
@@ -425,7 +488,13 @@ exports.updateFlight = async (req, res) => {
 exports.deleteFlight = async (req, res) => {
     const airline = await getOwnAirline(req.user.id);
     if (!airline) return res.status(403).json({ message: 'Approved airline account required' });
-    const flight = await Flight.findOneAndDelete({ _id: req.params.id, airlineId: airline._id });
+    const flight = await Flight.findOne({ _id: req.params.id, airlineId: airline._id });
     if (!flight) return res.status(404).json({ message: 'Flight not found' });
+    const hasBookings = await Booking.exists({
+        flightId: flight._id,
+        status: { $in: ['pending', 'confirmed'] }
+    });
+    if (hasBookings) return res.status(409).json({ message: 'Flights with active bookings cannot be deleted' });
+    await Flight.deleteOne({ _id: flight._id, airlineId: airline._id });
     res.json({ message: 'Flight deleted' });
 };

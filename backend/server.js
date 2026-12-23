@@ -15,7 +15,7 @@ const app    = express();
 const server = http.createServer(app); // wrap express in http.Server for Socket.IO
 const PORT   = config.PORT;
 
-connectDB();
+app.locals.databaseReady = connectDB();
 
 // =================== MIDDLEWARE ===================
 app.set('trust proxy', 1);

@@ -4,6 +4,12 @@ const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const app = require('../server');
+const connectDB = require('../database/connection');
+
+test.after(async () => {
+    await app.locals.databaseReady;
+    await connectDB.close();
+});
 
 function tokenFor(role = 'tourist') {
     return jwt.sign(
@@ -75,6 +81,20 @@ test('booking creation cannot accept client-supplied paid status or price', asyn
         .expect(400);
 
     assert.match(response.body.message, /server-managed/);
+});
+
+test('only tourist accounts can create flight bookings', async () => {
+    const response = await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${tokenFor('airline')}`)
+        .send({
+            type: 'flight',
+            flightId: '507f1f77bcf86cd799439012',
+            travelers: 1
+        })
+        .expect(403);
+
+    assert.match(response.body.message, /tourist accounts/);
 });
 
 test('non-tourists cannot initialize a Paymob checkout', async () => {

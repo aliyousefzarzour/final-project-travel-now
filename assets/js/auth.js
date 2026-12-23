@@ -227,7 +227,28 @@ async function handleLogin(e) {
                 if (role === 'admin') window.location.href = '../admin/admin.html';
                 else if (role === 'company') window.location.href = '../pages/company-dashboard.html';
                 else if (role === 'airline') window.location.href = '../pages/airline-dashboard.html';
-                else window.location.href = '../pages/dashboard.html';
+                else {
+                    const returnTo = new URLSearchParams(window.location.search).get('returnTo');
+                    if (returnTo) {
+                        try {
+                            const target = new URL(returnTo, window.location.href);
+                            const flightId = target.searchParams.get('flightId');
+                            const travelers = Number(target.searchParams.get('travelers'));
+                            if (target.origin === window.location.origin
+                                && target.pathname.endsWith('/pages/payment.html')
+                                && /^[a-f\d]{24}$/i.test(flightId || '')
+                                && Number.isInteger(travelers)
+                                && travelers >= 1
+                                && travelers <= 50) {
+                                window.location.href = target.href;
+                                return;
+                            }
+                        } catch (error) {
+                            console.warn('Ignoring invalid post-login return URL:', error.message);
+                        }
+                    }
+                    window.location.href = '../pages/dashboard.html';
+                }
             }, 900);
         } else {
             showToast(data.message || 'Invalid credentials', 'error');

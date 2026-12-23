@@ -10,6 +10,7 @@ A full-stack travel platform for discovering and booking tourism experiences acr
 - **Detail pages** — photos, ratings, reviews, and Google Maps directions
 - **Favorites & saved trips** — database-backed favourites plus a personal trip planner
 - **Bookings** — availability checks and server-side price calculation
+- **Flight bookings** — search approved airlines, reserve seats for checkout, and review passenger bookings in the airline dashboard
 - **Companies** — registration, document verification, company profile, and a dedicated dashboard
 - **Community** — posts feed, follows, notifications, and real-time chat
 - **Accounts** — email verification and password reset through one-time codes
@@ -23,7 +24,7 @@ A full-stack travel platform for discovering and booking tourism experiences acr
 | Frontend | HTML5, CSS3, vanilla JavaScript |
 | Backend | Node.js, Express |
 | Database | MongoDB with Mongoose |
-| Auth | JWT with role-based access (traveler / company / admin) |
+| Auth | JWT with role-based access (traveler / company / airline / admin) |
 | Realtime | Socket.IO |
 | Email | Nodemailer |
 | Payments | Paymob (sandbox) |
@@ -79,6 +80,8 @@ Key variables:
 | `EMAIL_USER`, `EMAIL_PASS` | Mailbox used for verification and reset codes |
 | `PAYMOB_*` | Sandbox payment configuration |
 
+Flight checkout is limited to scheduled EGP fares and uses Paymob Sandbox only. It does not process real charges. Airlines must be approved and publish a scheduled flight through the backend before travelers can book it.
+
 ### Frontend
 
 Serve the repository root with any static server:
@@ -100,6 +103,10 @@ Then open `http://localhost:3000`. The frontend calls the API through the `/api`
 | GET | `/api/favorites` | ✓ | Current user's favourites |
 | POST | `/api/favorites` | ✓ | Add a favourite |
 | GET | `/api/bookings/my` | ✓ | Current user's bookings |
+| GET | `/api/airlines/flights/search` | — | Search scheduled flights by airport and departure date |
+| POST | `/api/bookings` | ✓ | Create a pending offer, proposal, attraction, or flight booking |
+| POST | `/api/payments/create-intent` | ✓ | Start a Paymob Sandbox checkout for an eligible booking |
+| GET | `/api/airlines/flights/bookings/my` | Airline | View passengers on the signed-in airline's flights |
 | GET | `/api/notifications/my` | ✓ | Current user's notifications |
 
 ## License

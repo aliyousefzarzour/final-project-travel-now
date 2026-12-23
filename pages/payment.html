@@ -114,11 +114,14 @@
     const authHeaders = token ? { Authorization: 'Bearer ' + token } : {};
     const params = new URLSearchParams(window.location.search);
     const offerId = params.get('offer');
+    const flightId = params.get('flightId');
     const proposalPostId = params.get('postId');
     const proposalId = params.get('proposalId');
     let bookingId = params.get('bookingId');
-    const bookingType = proposalPostId && proposalId ? 'proposal' : 'offer';
+    const bookingType = proposalPostId && proposalId ? 'proposal' : flightId ? 'flight' : 'offer';
     let offer;
+    let flight;
+    let flightTravelers = Number(params.get('travelers') || 1);
     async function requestJson(url, options = {}) {
         const response = await fetch(url, {
             ...options,
@@ -153,6 +156,11 @@
             const result = await requestJson('../api/bookings/' + encodeURIComponent(bookingId));
             const booking = result.booking;
             document.getElementById('invoice-title').textContent = booking.title;
+            if (booking.type === 'flight' && booking.flightId) {
+                const bookedFlight = booking.flightId;
+                document.getElementById('invoice-company').textContent =
+                    `${bookedFlight.airlineId?.airlineName || 'Airline'} • ${bookedFlight.flightNumber} • ${bookedFlight.departureAirport} → ${bookedFlight.arrivalAirport} • ${booking.travelers} passenger(s)`;
+            }
             document.getElementById('billing-name').value =
                 booking.contactInfo?.name || user.fullName || user.name || '';
             document.getElementById('billing-phone').value = booking.contactInfo?.phone || user.phone || '';
@@ -177,6 +185,24 @@
             title = post.destination + ' - ' + proposal.companyName;
             companyName = proposal.companyName || '';
             amount = Number(proposal.price);
+        } else if (bookingType === 'flight') {
+            if (!flightId || !/^[a-f\d]{24}$/i.test(flightId)) {
+                throw new Error('Choose a valid scheduled flight before checkout');
+            }
+            if (!Number.isInteger(flightTravelers) || flightTravelers < 1 || flightTravelers > 50) {
+                throw new Error('Passenger count must be between 1 and 50');
+            }
+            const result = await requestJson('../api/airlines/flights/' + encodeURIComponent(flightId));
+            flight = result.flight;
+            if (!flight || flight.currency !== 'EGP') {
+                throw new Error('Flight checkout currently supports EGP fares only');
+            }
+            if (Number(flight.availableSeats) < flightTravelers) {
+                throw new Error('Not enough seats remain for the selected passenger count');
+            }
+            title = `${flight.flightNumber}: ${flight.departureAirport} to ${flight.arrivalAirport}`;
+            companyName = `${flight.airlineId?.airlineName || 'Airline'} • ${flight.departureAirport} → ${flight.arrivalAirport} • ${new Date(flight.departureDate).toLocaleString()} • ${flightTravelers} passenger(s)`;
+            amount = Number(flight.price) * flightTravelers;
         } else {
             if (!offerId) throw new Error('Choose an offer or approved proposal before checkout');
             const result = await requestJson('../api/offers/' + encodeURIComponent(offerId));
@@ -186,14 +212,17 @@
             companyName = offer.companyId?.companyName || '';
             amount = Number(offer.price);
         }
-        if (!Number.isFinite(amount) || amount <= 0) throw new Error('This booking has no valid price');
+        if (!Number.isFinite(amount) || amount < 0 || (amount === 0 && bookingType !== 'flight')) {
+            throw new Error('This booking has no valid price');
+        }
 
         document.getElementById('invoice-title').textContent = title;
         document.getElementById('invoice-company').textContent = companyName ? 'by ' + companyName : '';
         document.getElementById('order-id').textContent = 'TRV-' + Date.now().toString().slice(-8);
         document.getElementById('order-date').textContent = new Date().toLocaleDateString();
         document.getElementById('cust-name').textContent = user.fullName || user.name || user.email;
-        document.getElementById('total').textContent = amount.toLocaleString() + ' EGP + tax and service fee, calculated by the server';
+        const payableAmount = Math.round(amount + Math.round(amount * 0.14) + 100);
+        document.getElementById('total').textContent = payableAmount.toLocaleString() + ' EGP (estimated total)';
     }
 
     async function refreshPaymentStatus() {
@@ -236,13 +265,15 @@
                 };
                 const payload = bookingType === 'proposal'
                     ? { type: 'proposal', postId: proposalPostId, proposalId, contactInfo }
-                    : {
+                    : bookingType === 'flight'
+                        ? { type: 'flight', flightId, travelers: flightTravelers, contactInfo }
+                        : {
                         type: 'offer',
                         offerId,
                         travelers: 1,
                         travelDate: new Date(Date.now() + 8 * 24 * 60 * 60 * 1000).toISOString(),
                         contactInfo
-                    };
+                        };
                 const created = await requestJson('../api/bookings', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

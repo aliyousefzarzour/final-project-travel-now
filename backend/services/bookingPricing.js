@@ -2,6 +2,8 @@ const Attraction = require('../models/Attraction');
 const Offer = require('../models/Offer');
 const Post = require('../models/Post');
 const User = require('../models/User');
+const Flight = require('../models/Flight');
+const Airline = require('../models/Airline');
 
 function calculatePayableAmount(basePrice, travelers) {
     const subtotal = Number(basePrice) * Number(travelers);
@@ -41,6 +43,24 @@ async function getTrustedBookingPrice(booking, userId) {
         basePrice = String(user.country || '').trim().toLowerCase() === 'egypt'
             ? attraction.prices.egyptian
             : attraction.prices.foreigner;
+    } else if (booking.type === 'flight') {
+        const flight = await Flight.findOne({
+            _id: booking.flightId,
+            isActive: true,
+            status: 'scheduled',
+            departureDate: { $gt: new Date() }
+        });
+        if (!flight) throw new Error('The flight is no longer available');
+        const airline = await Airline.findOne({
+            _id: flight.airlineId,
+            status: 'approved',
+            isActive: true
+        });
+        if (!airline) throw new Error('The airline is no longer available');
+        if (flight.currency !== 'EGP' || !Number.isFinite(booking.unitPrice)) {
+            throw new Error('Only EGP flight bookings are supported');
+        }
+        basePrice = booking.unitPrice;
     } else {
         throw new Error('This booking type cannot be paid');
     }
