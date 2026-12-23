@@ -201,6 +201,34 @@ exports.login = async (req, res) => {
             .catch(() => null);
 
         if (!user) {
+            if (mongoose.connection.readyState === 1) {
+                const rawUser = await mongoose.connection.db.collection('users').findOne({ email: normalizedLoginEmail });
+                if (rawUser) {
+                    const passwordMatches = await bcrypt.compare(password, rawUser.password || '');
+                    if (passwordMatches) {
+                        const rawAirline = await mongoose.connection.db.collection('airlines').findOne({
+                            email: normalizedLoginEmail,
+                            status: 'approved',
+                            isActive: true
+                        });
+                        if (rawUser.role === 'airline' && rawAirline) {
+                            const userDoc = await User.findById(rawUser._id).select('+password');
+                            if (userDoc) {
+                                return res.status(200).json({
+                                    message: 'Airline login successful',
+                                    user: {
+                                        id: userDoc._id,
+                                        fullName: userDoc.fullName,
+                                        email: userDoc.email,
+                                        role: userDoc.role
+                                    },
+                                    token: generateToken(userDoc)
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             const normalizedEmail = String(email).trim().toLowerCase();
             const orphanedAirline = await Airline.findOne({ email: normalizedEmail, status: 'approved', isActive: true });
             if (orphanedAirline) {
