@@ -250,7 +250,6 @@
         { id: 'home',         label: 'Home',         icon: 'fa-home',           path: 'index.html' },
         { id: 'attractions',  label: 'Attractions',  icon: 'fa-landmark',       path: 'attractions.html' },
         { id: 'map',          label: 'Map',          icon: 'fa-map-marked-alt', path: 'map.html' },
-        { id: 'companies',    label: 'Companies',    icon: 'fa-building',       path: 'companies.html' },
         { id: 'airlines',     label: 'Airlines & Flights', icon: 'fa-plane',    path: 'companies.html#airline-flights' },
         { id: 'trip-planner', label: '🗺️ Yala Plan', icon: 'fa-map-marked-alt', path: 'trip-planner.html' },
         { id: 'bookings',     label: 'Bookings',     icon: 'fa-calendar-check', path: 'bookings.html', auth: true },
@@ -348,9 +347,7 @@
         if (!mount) return;
 
         const { root }    = getPaths();
-        const activePage  = options.activePage
-            || (mount.dataset.page === 'companies' && window.location.hash === '#airline-flights' ? 'airlines' : mount.dataset.page)
-            || '';
+        const activePage  = options.activePage || mount.dataset.page || '';
         const variant     = options.variant    || mount.dataset.variant || 'full';
         const extraHtml   = options.extraHtml  || mount.dataset.extraHtml || '';
         const navLinks    = buildNavLinks(activePage, variant);
