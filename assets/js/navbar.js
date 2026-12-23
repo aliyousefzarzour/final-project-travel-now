@@ -250,8 +250,9 @@
         { id: 'home',         label: 'Home',         icon: 'fa-home',           path: 'index.html' },
         { id: 'attractions',  label: 'Attractions',  icon: 'fa-landmark',       path: 'attractions.html' },
         { id: 'map',          label: 'Map',          icon: 'fa-map-marked-alt', path: 'map.html' },
-        { id: 'trip-planner', label: '🗺️ Yala Plan', icon: 'fa-map-marked-alt', path: 'trip-planner.html' },
-        { id: 'bookings',     label: 'Bookings',     icon: 'fa-calendar-check', path: 'bookings.html', auth: true },
+        { id: 'tourism-companies', label: 'Tourism Companies', icon: 'fa-building', path: 'tourism-companies.html' },
+        { id: 'airlines',     label: 'Airlines',     icon: 'fa-plane',          path: 'companies.html#airline-flights' },
+        { id: 'trip-planner', label: 'Yala Plan',    icon: 'fa-map-marked-alt', path: 'trip-planner.html' },
         { id: 'about',        label: 'About',        icon: 'fa-info-circle',    path: 'about.html' },
         { id: 'contact',      label: 'Contact',      icon: 'fa-envelope',       path: 'contact.html' }
     ];
@@ -301,7 +302,7 @@
         }
 
         // اليوزر العادي
-        const EXTRA_IDS = ['trip-planner', 'bookings', 'about', 'contact'];
+        const EXTRA_IDS = [];
         const items = variant === 'minimal'
             ? NAV_ITEMS.filter(item => ['home', 'attractions'].includes(item.id))
             : NAV_ITEMS.filter(item => !item.auth || user);
