@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tourism Companies - TravelNow</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="../assets/css/pages.css">
+    <link rel="stylesheet" href="../assets/css/navbar.css">
+    <link rel="stylesheet" href="../assets/css/dark-mode.css">
+    <link rel="stylesheet" href="../assets/css/sos-emergency.css">
+</head>
+<body>
+    <div id="tn-navbar" data-page="tourism-companies"></div>
+
+    <div class="page-header">
+        <h1><i class="fas fa-building"></i> TOURISM COMPANIES</h1>
+        <p>Browse verified tourism companies and their travel offers</p>
+    </div>
+
+    <div class="container py-4 py-md-5">
+        <h2 class="section-title font-cinzel" style="color:#d4af37">Travel Offers</h2>
+        <div id="offers-grid" class="row g-3 g-md-4 mb-5"></div>
+
+        <h2 class="section-title font-cinzel" style="color:#d4af37">Trusted Tourism Companies</h2>
+        <div id="companies-grid" class="row g-3 g-md-4"></div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../assets/js/auth.js"></script>
+    <script src="../assets/js/theme.js"></script>
+    <script src="../assets/js/navbar.js"></script>
+    <script src="../assets/js/sos-emergency.js"></script>
+    <script>
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[char]);
+    }
+
+    async function fetchJson(url) {
+        const token = Storage.getToken();
+        const response = await fetch(url, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {}
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || 'Request failed');
+        return data;
+    }
+
+    async function loadOffers() {
+        const container = document.getElementById('offers-grid');
+        try {
+            const data = await fetchJson('../api/offers');
+            const offers = data.offers || data || [];
+            container.innerHTML = offers.length
+                ? offers.map(offer => `
+                    <div class="col-12 col-md-6 col-lg-4">
+                        <div class="offer-card h-100">
+                            <div class="offer-body p-3">
+                                <h4>${escapeHtml(offer.title || 'Travel Offer')}</h4>
+                                <p class="text-muted small mb-2">${escapeHtml(offer.destination || '')}</p>
+                                <p>${escapeHtml(offer.description || 'No description provided.')}</p>
+                                <strong style="color:#d4af37">${Number(offer.price || 0).toLocaleString()} EGP</strong>
+                                <a class="btn btn-gold w-100 mt-3" href="company-profile.html?id=${encodeURIComponent(offer.companyId?._id || offer.companyId || '')}">
+                                    View Company
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                `).join('')
+                : '<div class="col-12"><p class="text-center text-muted py-4">No tourism offers available at the moment.</p></div>';
+        } catch (_) {
+            container.innerHTML = '<div class="col-12"><p class="text-center text-danger py-4">Unable to load tourism offers.</p></div>';
+        }
+    }
+
+    async function loadCompanies() {
+        const container = document.getElementById('companies-grid');
+        try {
+            const data = await fetchJson('../api/companies');
+            const companies = data.companies || data || [];
+            container.innerHTML = companies.length
+                ? companies.map(company => `
+                    <div class="col-12 col-md-6 col-lg-4">
+                        <div class="company-card h-100">
+                            <div class="company-body p-3">
+                                <h4><i class="fas fa-building me-2" style="color:#d4af37"></i>${escapeHtml(company.companyName || 'Tourism Company')}</h4>
+                                <p class="text-muted small">${escapeHtml(company.city || company.address || '')}</p>
+                                <a class="btn btn-gold w-100 mt-auto" href="company-profile.html?id=${encodeURIComponent(company._id || '')}">
+                                    View Company
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                `).join('')
+                : '<div class="col-12"><p class="text-center text-muted py-4">No approved tourism companies available at the moment.</p></div>';
+        } catch (_) {
+            container.innerHTML = '<div class="col-12"><p class="text-center text-danger py-4">Unable to load tourism companies.</p></div>';
+        }
+    }
+
+    loadOffers();
+    loadCompanies();
+    </script>
+</body>
+</html>
