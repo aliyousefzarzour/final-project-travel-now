@@ -195,6 +195,39 @@ exports.login = async (req, res) => {
         }).select('+password').catch(() => null);
 
         if (!user) {
+            const normalizedEmail = String(email).trim().toLowerCase();
+            const orphanedAirline = await Airline.findOne({ email: normalizedEmail, status: 'approved', isActive: true });
+            if (orphanedAirline) {
+                const existingUserWithEmail = await User.findOne({ email: normalizedEmail }).select('+password');
+                if (!existingUserWithEmail) {
+                    const recoveredUser = await User.create({
+                        fullName: orphanedAirline.ownerName,
+                        username: `airline-${String(orphanedAirline.iataCode).toLowerCase()}-${Date.now().toString().slice(-6)}`,
+                        email: normalizedEmail,
+                        country: orphanedAirline.country || 'Egypt',
+                        phone: orphanedAirline.phone,
+                        password,
+                        authProvider: 'local',
+                        role: 'airline',
+                        isActive: true,
+                        isEmailVerified: true
+                    });
+                    orphanedAirline.userId = recoveredUser._id;
+                    orphanedAirline.verified = true;
+                    orphanedAirline.isActive = true;
+                    await orphanedAirline.save();
+                    return res.status(200).json({
+                        message: 'Airline login successful',
+                        user: {
+                            id: recoveredUser._id,
+                            fullName: recoveredUser.fullName,
+                            email: recoveredUser.email,
+                            role: recoveredUser.role
+                        },
+                        token: generateToken(recoveredUser)
+                    });
+                }
+            }
             return res.status(401).json({ message: 'No account found with this email. Please register first.' });
         }
 

@@ -281,4 +281,40 @@ describe('airline approval and login flow (isolated local MongoDB)', { concurren
         }).expect(200);
         assert.equal(login.body.user.role, 'airline');
     });
+
+    it('repairs an approved orphan through the first successful login', async () => {
+        const suffix = crypto.randomBytes(6).toString('hex');
+        const email = `login_recovery_${suffix}@example.com`;
+        const airline = await Airline.create({
+            airlineName: `Login Recovery Airline ${suffix}`,
+            ownerName: 'Login Recovery Owner',
+            email,
+            phone: '+201000000000',
+            whatsapp: '+201000000000',
+            address: 'Cairo',
+            iataCode: `L${suffix.slice(0, 2).toUpperCase()}`,
+            icaoCode: `L${suffix.slice(0, 3).toUpperCase()}`,
+            commercialReg: 'CR-TEST',
+            civilAviationLicense: 'CA-TEST',
+            taxCard: 'TAX-TEST',
+            description: 'Login recovery test',
+            status: 'approved',
+            verified: true,
+            isActive: true
+        });
+
+        assert.equal(await User.countDocuments({ email }), 0);
+        const password = `LoginRecovery!${suffix}`;
+        const login = await post('auth/login', { email, password }).expect(200);
+        assert.equal(login.body.user.role, 'airline');
+        assert.equal(typeof login.body.token, 'string');
+
+        const user = await User.findOne({ email }).select('+password');
+        assert.ok(user);
+        assert.equal(await user.comparePassword(password), true);
+        assert.equal(user.role, 'airline');
+        assert.equal(user.isActive, true);
+        const updatedAirline = await Airline.findById(airline._id);
+        assert.equal(String(updatedAirline.userId), String(user._id));
+    });
 });
