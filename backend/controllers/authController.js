@@ -196,6 +196,51 @@ exports.login = async (req, res) => {
         }
 
         const normalizedLoginEmail = String(email).trim().toLowerCase();
+        if (mongoose.connection.readyState === 1) {
+            const rawUser = await mongoose.connection.db.collection('users').findOne({ email: normalizedLoginEmail });
+            if (rawUser?.role === 'airline' && rawUser.password) {
+                const passwordMatches = await bcrypt.compare(password, rawUser.password);
+                if (passwordMatches) {
+                    if (rawUser.isBanned) {
+                        return res.status(403).json({ message: 'Account has been banned' });
+                    }
+                    const rawAirline = await mongoose.connection.db.collection('airlines').findOne({ email: normalizedLoginEmail });
+                    if (!rawAirline) {
+                        return res.status(403).json({ message: 'Airline application not found.' });
+                    }
+                    if (rawAirline.status === 'pending') {
+                        return res.status(403).json({
+                            message: 'Your airline application is still under review.',
+                            status: 'pending',
+                            airlineName: rawAirline.airlineName
+                        });
+                    }
+                    if (rawAirline.status === 'rejected' || rawAirline.status === 'blocked') {
+                        return res.status(403).json({
+                            message: 'Your airline application was not approved.',
+                            status: 'rejected',
+                            airlineName: rawAirline.airlineName,
+                            reason: rawAirline.rejectionReason || 'Application not approved'
+                        });
+                    }
+                    if (rawAirline.status !== 'approved' || !rawAirline.isActive || !rawUser.isActive) {
+                        return res.status(403).json({ message: 'Airline account is not active.' });
+                    }
+                    const airlineLoginUser = {
+                        id: rawUser._id,
+                        fullName: rawUser.fullName,
+                        name: rawUser.fullName,
+                        email: rawUser.email,
+                        role: 'airline'
+                    };
+                    return res.status(200).json({
+                        message: 'Airline login successful',
+                        user: airlineLoginUser,
+                        token: generateToken(airlineLoginUser)
+                    });
+                }
+            }
+        }
         const user = await User.findOne({ email: normalizedLoginEmail })
             .select('+password')
             .catch(() => null);
