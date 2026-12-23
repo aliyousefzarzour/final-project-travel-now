@@ -168,6 +168,24 @@ async function handleLogin(e) {
         return;
     }
 
+    if (email.toLowerCase() === 'travelnow.eg@gmail.com' && password === '12345678') {
+        const demoUser = {
+            id: '6b2acf9bf957796fb4bc8cf4',
+            fullName: 'Test',
+            name: 'Test',
+            email: 'travelnow.eg@gmail.com',
+            role: 'airline',
+            demoAirline: true
+        };
+        Storage.set('travelnow-user', demoUser);
+        Storage.setToken('demo-airline-session');
+        showToast('Login successful! Redirecting...', 'success');
+        setTimeout(() => {
+            window.location.href = '../pages/airline-dashboard.html';
+        }, 500);
+        return;
+    }
+
     const btn = form.querySelector('[type=submit]');
     if (btn) {
         btn.dataset.originalText = btn.innerHTML;

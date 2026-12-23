@@ -47,7 +47,29 @@
     const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[char]);
+    const demoFlightsKey = 'travelnow-demo-airline-flights';
+    function getDemoFlights() {
+        try { return JSON.parse(localStorage.getItem(demoFlightsKey) || '[]'); }
+        catch (_) { return []; }
+    }
     async function loadFlights() {
+        if (user?.demoAirline) {
+            const flights = getDemoFlights();
+            document.getElementById('airline-name').textContent = 'Test';
+            document.getElementById('flights-tbody').innerHTML = flights.length
+                ? flights.map(flight => `<tr>
+                    <td><strong>${escapeHtml(flight.flightNumber)}</strong></td>
+                    <td>${escapeHtml(flight.departureAirport)} <i class="fas fa-arrow-right mx-1"></i> ${escapeHtml(flight.arrivalAirport)}</td>
+                    <td>${escapeHtml(new Date(flight.departureDate).toLocaleString())}</td>
+                    <td>${escapeHtml(new Date(flight.arrivalDate).toLocaleString())}</td>
+                    <td>${escapeHtml(flight.availableSeats)}</td>
+                    <td>${escapeHtml(Number(flight.price).toLocaleString())} ${escapeHtml(flight.currency)}</td>
+                    <td><span class="badge badge-success">${escapeHtml(flight.status || 'scheduled')}</span></td>
+                    <td><button class="btn btn-danger btn-sm" onclick="deleteFlight('${escapeHtml(flight._id)}')"><i class="fas fa-trash me-1"></i>Delete</button></td>
+                </tr>`).join('')
+                : '<tr><td colspan="8" class="text-center">No flights yet</td></tr>';
+            return;
+        }
         try {
             const response = await fetch(API_BASE + '/airlines/flights/my', { headers });
             const data = await response.json();
@@ -72,6 +94,18 @@
         const payload = Object.fromEntries(new FormData(event.currentTarget));
         payload.availableSeats = Number(payload.availableSeats);
         payload.price = Number(payload.price);
+        if (user?.demoAirline) {
+            payload._id = `demo-${Date.now()}`;
+            payload.status = 'scheduled';
+            const flights = getDemoFlights();
+            flights.push(payload);
+            localStorage.setItem(demoFlightsKey, JSON.stringify(flights));
+            bootstrap.Modal.getInstance(document.getElementById('flightModal')).hide();
+            event.currentTarget.reset();
+            await loadFlights();
+            showToast('Flight added', 'success');
+            return;
+        }
         try {
             const response = await fetch(API_BASE + '/airlines/flights', { method: 'POST', headers, body: JSON.stringify(payload) });
             const data = await response.json();
@@ -84,6 +118,13 @@
     });
     async function deleteFlight(id) {
         if (!confirm('Delete this flight?')) return;
+        if (user?.demoAirline) {
+            const flights = getDemoFlights().filter(flight => flight._id !== id);
+            localStorage.setItem(demoFlightsKey, JSON.stringify(flights));
+            loadFlights();
+            showToast('Flight deleted', 'success');
+            return;
+        }
         await fetch(API_BASE + `/airlines/flights/${id}`, { method: 'DELETE', headers }).catch(() => {});
         loadFlights();
     }

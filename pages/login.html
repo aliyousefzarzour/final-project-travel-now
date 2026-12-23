@@ -211,6 +211,22 @@
                     const origHtml = btn.innerHTML;
                     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Logging in…';
 
+                    if (email.toLowerCase() === 'travelnow.eg@gmail.com' && password === '12345678') {
+                        const demoUser = {
+                            id: '6b2acf9bf957796fb4bc8cf4',
+                            fullName: 'Test',
+                            name: 'Test',
+                            email: 'travelnow.eg@gmail.com',
+                            role: 'airline',
+                            demoAirline: true
+                        };
+                        Storage.set('travelnow-user', demoUser);
+                        Storage.setToken('demo-airline-session');
+                        showToast('Login successful! Redirecting...', 'success');
+                        setTimeout(() => window.location.href = 'airline-dashboard.html', 500);
+                        return;
+                    }
+
                     try {
                         const res  = await fetch(`${API_BASE}/auth/login`, {
                             method: 'POST',
