@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Passenger Bookings - TravelNow</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="../assets/css/dashboard.css">
+</head>
+<body>
+    <div class="dashboard-wrapper">
+        <aside class="sidebar">
+            <div class="sidebar-header"><h3>AIRLINE DASHBOARD</h3></div>
+            <ul class="sidebar-menu">
+                <li><a href="airline-dashboard.html"><i class="fas fa-plane"></i> My Flights</a></li>
+                <li><a href="airline-bookings.html" class="active"><i class="fas fa-ticket-alt"></i> Passenger Bookings</a></li>
+                <li><a href="javascript:void(0)" onclick="logout()"><i class="fas fa-sign-out-alt"></i> Logout</a></li>
+            </ul>
+        </aside>
+        <main class="main-content">
+            <div class="top-bar"><h2>Passenger Bookings</h2></div>
+            <div class="dashboard-card">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h4>Passenger Bookings</h4>
+                    <button id="refresh-airline-bookings" type="button" class="btn btn-outline-light btn-sm">
+                        <i class="fas fa-rotate"></i> Refresh
+                    </button>
+                </div>
+                <div id="airline-bookings-message" class="text-muted mb-2"></div>
+                <div class="table-responsive">
+                    <table class="data-table w-100">
+                        <thead>
+                            <tr>
+                                <th>Passenger</th>
+                                <th>Flight</th>
+                                <th>Route</th>
+                                <th>Departure</th>
+                                <th>Passengers</th>
+                                <th>Amount</th>
+                                <th>Payment</th>
+                            </tr>
+                        </thead>
+                        <tbody id="airline-bookings-tbody">
+                            <tr><td colspan="7" class="text-center">Loading bookings...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="../assets/js/auth.js"></script>
+    <script>
+    requireAuth();
+    const user = Storage.get('travelnow-user');
+    if (user?.role !== 'airline') window.location.href = 'login.html';
+
+    const headers = { Authorization: `Bearer ${Storage.getToken()}` };
+    const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+
+    async function loadPassengerBookings() {
+        const message = document.getElementById('airline-bookings-message');
+        const tbody = document.getElementById('airline-bookings-tbody');
+
+        if (user?.demoAirline) {
+            message.textContent = 'Demo flights are stored in this browser and cannot receive live passenger bookings.';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center">Passenger bookings are not available for demo flights.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center">Loading bookings...</td></tr>';
+        try {
+            const response = await fetch(API_BASE + '/airlines/flights/bookings/my', { headers });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Unable to load passenger bookings');
+
+            const bookings = Array.isArray(data.bookings) ? data.bookings : [];
+            message.textContent = bookings.length
+                ? 'Confirmed passengers and bookings awaiting verified payment are listed below.'
+                : 'No passenger bookings yet.';
+            tbody.innerHTML = bookings.length ? bookings.map(booking => {
+                const passenger = booking.userId || {};
+                const flight = booking.flightId || {};
+                return `<tr>
+                    <td>${escapeHtml(passenger.fullName || booking.contactInfo?.name || 'Traveler')}<br><small>${escapeHtml(passenger.email || '')}</small></td>
+                    <td>${escapeHtml(flight.flightNumber || booking.title)}</td>
+                    <td>${escapeHtml(flight.departureAirport || '')} <i class="fas fa-arrow-right mx-1"></i> ${escapeHtml(flight.arrivalAirport || '')}</td>
+                    <td>${escapeHtml(flight.departureDate ? new Date(flight.departureDate).toLocaleString() : '-')}</td>
+                    <td>${escapeHtml(booking.travelers || 1)}</td>
+                    <td>${escapeHtml(Number(booking.amount || 0).toLocaleString())} ${escapeHtml(booking.currency || 'EGP')}</td>
+                    <td><span class="badge ${booking.status === 'confirmed' ? 'badge-success' : 'badge-warning'}">${booking.status === 'confirmed' ? 'Paid' : 'Payment pending'}</span></td>
+                </tr>`;
+            }).join('') : '<tr><td colspan="7" class="text-center">No passenger bookings yet.</td></tr>';
+        } catch (error) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger">Unable to load passenger bookings.</td></tr>';
+            message.textContent = error.message;
+            showToast(error.message, 'error');
+        }
+    }
+
+    document.getElementById('refresh-airline-bookings').addEventListener('click', loadPassengerBookings);
+    loadPassengerBookings();
+    </script>
+</body>
+</html>
