@@ -51,12 +51,12 @@ const connectDB = async () => {
     if (connected) {
         try {
             await require('./migrateBookingIndexes')();
-            console.log('MongoDB connected successfully');
-            return true;
         } catch (err) {
-            console.error('Booking index migration failed:', err.message);
-            await mongoose.disconnect();
+            console.error('Booking index migration failed; keeping MongoDB connection open:', err.message);
         }
+
+        console.log('MongoDB connected successfully');
+        return true;
     }
 
     console.warn('Running in demo/degraded mode without a database connection');
