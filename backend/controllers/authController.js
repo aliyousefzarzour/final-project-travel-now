@@ -190,9 +190,10 @@ exports.login = async (req, res) => {
             });
         }
 
-        const user = await User.findOne({
-            email: { $regex: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
-        }).select('+password').catch(() => null);
+        const normalizedLoginEmail = String(email).trim().toLowerCase();
+        const user = await User.findOne({ email: normalizedLoginEmail })
+            .select('+password')
+            .catch(() => null);
 
         if (!user) {
             const normalizedEmail = String(email).trim().toLowerCase();
