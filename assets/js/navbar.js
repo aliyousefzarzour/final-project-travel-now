@@ -250,8 +250,6 @@
         { id: 'home',         label: 'Home',         icon: 'fa-home',           path: 'index.html' },
         { id: 'attractions',  label: 'Attractions',  icon: 'fa-landmark',       path: 'attractions.html' },
         { id: 'map',          label: 'Map',          icon: 'fa-map-marked-alt', path: 'map.html' },
-        { id: 'tourism-companies', label: 'Tourism Companies', icon: 'fa-building', path: 'tourism-companies.html' },
-        { id: 'airlines',     label: 'Airlines & Flights', icon: 'fa-plane',    path: 'companies.html#airline-flights' },
         { id: 'trip-planner', label: '🗺️ Yala Plan', icon: 'fa-map-marked-alt', path: 'trip-planner.html' },
         { id: 'bookings',     label: 'Bookings',     icon: 'fa-calendar-check', path: 'bookings.html', auth: true },
         { id: 'about',        label: 'About',        icon: 'fa-info-circle',    path: 'about.html' },
