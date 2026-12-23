@@ -250,8 +250,9 @@
         { id: 'home',         label: 'Home',         icon: 'fa-home',           path: 'index.html' },
         { id: 'attractions',  label: 'Attractions',  icon: 'fa-landmark',       path: 'attractions.html' },
         { id: 'map',          label: 'Map',          icon: 'fa-map-marked-alt', path: 'map.html' },
-        { id: 'trip-planner', label: '🗺️ Yala Plan', icon: 'fa-map-marked-alt', path: 'trip-planner.html' },
-        { id: 'bookings',     label: 'Bookings',     icon: 'fa-calendar-check', path: 'bookings.html', auth: true },
+        { id: 'tourism-companies', label: 'Tourism Companies', icon: 'fa-building', path: 'tourism-companies.html' },
+        { id: 'airlines',     label: 'Airlines',     icon: 'fa-plane',          path: 'companies.html#airline-flights' },
+        { id: 'trip-planner', label: 'Yala Plan',    icon: 'fa-map-marked-alt', path: 'trip-planner.html' },
         { id: 'about',        label: 'About',        icon: 'fa-info-circle',    path: 'about.html' },
         { id: 'contact',      label: 'Contact',      icon: 'fa-envelope',       path: 'contact.html' }
     ];
@@ -282,7 +283,7 @@
         }
     }
 
-    function buildNavLinks(activePage, variant) {
+    function buildNavLinks(activePage) {
         const { root, pages } = getPaths();
         const user = getUser();
 
@@ -301,19 +302,15 @@
         }
 
         // اليوزر العادي
-        const EXTRA_IDS = ['trip-planner', 'bookings', 'about', 'contact'];
-        const items = variant === 'minimal'
-            ? NAV_ITEMS.filter(item => ['home', 'attractions'].includes(item.id))
-            : NAV_ITEMS.filter(item => !item.auth || user);
+        const items = NAV_ITEMS;
 
         return items.map(item => {
             const href    = item.id === 'home'
                 ? `${root}index.html`
                 : `${pages}${item.path}`;
             const active  = item.id === activePage ? ' active' : '';
-            const isExtra = EXTRA_IDS.includes(item.id) ? ' nav-item-extra' : '';
             return `
-            <li class="nav-item${isExtra}">
+            <li class="nav-item">
                 <a class="nav-link${active}" href="${href}">
                     <i class="fas ${item.icon}"></i> ${item.label}
                 </a>
@@ -347,9 +344,8 @@
 
         const { root }    = getPaths();
         const activePage  = options.activePage || mount.dataset.page || '';
-        const variant     = options.variant    || mount.dataset.variant || 'full';
         const extraHtml   = options.extraHtml  || mount.dataset.extraHtml || '';
-        const navLinks    = buildNavLinks(activePage, variant);
+        const navLinks    = buildNavLinks(activePage);
 
         mount.innerHTML = `
             <nav class="navbar navbar-expand-lg fixed-top tn-navbar" id="tn-nav-el">
