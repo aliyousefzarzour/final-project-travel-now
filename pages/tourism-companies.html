@@ -12,22 +12,125 @@
     <link rel="stylesheet" href="../assets/css/navbar.css">
     <link rel="stylesheet" href="../assets/css/dark-mode.css">
     <link rel="stylesheet" href="../assets/css/sos-emergency.css">
+    <style>
+        body {
+            background: var(--light);
+            overflow-x: hidden;
+        }
+
+        body.dark-mode {
+            background: var(--bg-body);
+        }
+
+        .offer-card,
+        .company-card {
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            border-radius: 18px;
+            background: #fff;
+            box-shadow: 0 5px 22px rgba(0, 0, 0, 0.06);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .offer-card:hover,
+        .company-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12);
+        }
+
+        body.dark-mode .offer-card,
+        body.dark-mode .company-card {
+            background: #0d253a;
+            box-shadow: 0 5px 22px rgba(0, 0, 0, 0.3);
+        }
+
+        .offer-img,
+        .company-img {
+            width: 100%;
+            object-fit: cover;
+        }
+
+        .offer-img {
+            height: 200px;
+        }
+
+        .company-img {
+            height: 180px;
+        }
+
+        .offer-body,
+        .company-body {
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1;
+        }
+
+        .sk-card {
+            position: relative;
+            height: 380px;
+            overflow: hidden;
+            border-radius: 18px;
+            background: #eee;
+        }
+
+        .sk-card::after {
+            position: absolute;
+            inset: 0;
+            content: "";
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,.4), transparent);
+            animation: wave 1.2s infinite;
+        }
+
+        @keyframes wave {
+            from { transform: translateX(-100%); }
+            to { transform: translateX(100%); }
+        }
+
+        body.dark-mode .sk-card {
+            background: #143552;
+        }
+
+        @media (max-width: 768px) {
+            .page-header {
+                padding: 40px 15px !important;
+                text-align: center;
+            }
+
+            .page-header h1 {
+                font-size: 1.8rem !important;
+            }
+
+            .section-title {
+                margin-bottom: 25px !important;
+                font-size: 1.4rem !important;
+                text-align: center;
+            }
+
+            .offer-body h4,
+            .company-body h4 {
+                font-size: 1.15rem;
+            }
+        }
+    </style>
 </head>
 <body>
     <div id="tn-navbar" data-page="tourism-companies"></div>
 
     <div class="page-header">
-        <h1><i class="fas fa-building"></i> TOURISM COMPANIES</h1>
-        <p>Browse verified tourism companies and their travel offers</p>
+        <h1><i class="fas fa-building"></i> TRUSTED COMPANIES</h1>
+        <p>Browse live offers and verified companies</p>
     </div>
 
-    <div class="container py-4 py-md-5">
-        <h2 class="section-title font-cinzel" style="color:#d4af37">Travel Offers</h2>
+    <main class="container py-4 py-md-5">
+        <h2 class="section-title font-cinzel" style="color:#d4af37;font-weight:600">Available Offers &amp; Trips</h2>
         <div id="offers-grid" class="row g-3 g-md-4 mb-5"></div>
 
-        <h2 class="section-title font-cinzel" style="color:#d4af37">Trusted Tourism Companies</h2>
+        <h2 class="section-title font-cinzel" style="color:#d4af37;font-weight:600">Trusted Tourism Companies</h2>
         <div id="companies-grid" class="row g-3 g-md-4"></div>
-    </div>
+    </main>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="../assets/js/auth.js"></script>
@@ -35,10 +138,20 @@
     <script src="../assets/js/navbar.js"></script>
     <script src="../assets/js/sos-emergency.js"></script>
     <script>
+    const FALLBACK_OFFER_IMAGE = 'https://images.unsplash.com/photo-1544644181-1484b3fdfc62?q=80&w=600';
+    const FALLBACK_COMPANY_IMAGE = 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=600';
+
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, char => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         })[char]);
+    }
+
+    function safeImageUrl(value, fallback) {
+        const url = String(value || '').trim();
+        return /^https?:\/\//i.test(url) || url.startsWith('/uploads/')
+            ? url
+            : fallback;
     }
 
     async function fetchJson(url) {
@@ -47,64 +160,112 @@
             headers: token ? { Authorization: `Bearer ${token}` } : {}
         });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.message || 'Request failed');
+        if (!response.ok) throw new Error(data.message || `Request failed (${response.status})`);
         return data;
+    }
+
+    function showSkeletons(container, height = 380) {
+        container.innerHTML = [1, 2, 3].map(() =>
+            `<div class="col-12 col-md-6 col-lg-4"><div class="sk-card" style="height:${height}px"></div></div>`
+        ).join('');
     }
 
     async function loadOffers() {
         const container = document.getElementById('offers-grid');
+        showSkeletons(container);
+
         try {
             const data = await fetchJson('../api/offers');
-            const offers = data.offers || data || [];
-            container.innerHTML = offers.length
-                ? offers.map(offer => `
+            const offers = Array.isArray(data.offers) ? data.offers : [];
+            container.innerHTML = offers.length ? offers.map(offer => {
+                const image = safeImageUrl(offer.images?.[0], FALLBACK_OFFER_IMAGE);
+                const companyName = offer.companyId?.companyName || 'TravelNow Partner';
+                return `
                     <div class="col-12 col-md-6 col-lg-4">
-                        <div class="offer-card h-100">
-                            <div class="offer-body p-3">
-                                <h4>${escapeHtml(offer.title || 'Travel Offer')}</h4>
-                                <p class="text-muted small mb-2">${escapeHtml(offer.destination || '')}</p>
-                                <p>${escapeHtml(offer.description || 'No description provided.')}</p>
-                                <strong style="color:#d4af37">${Number(offer.price || 0).toLocaleString()} EGP</strong>
-                                <a class="btn btn-gold w-100 mt-3" href="company-profile.html?id=${encodeURIComponent(offer.companyId?._id || offer.companyId || '')}">
-                                    View Company
-                                </a>
+                        <article class="offer-card">
+                            <div style="position:relative">
+                                <img class="offer-img" src="${escapeHtml(image)}" alt="${escapeHtml(offer.title || 'Travel offer')}" loading="lazy">
+                                <span class="ministry-badge">${escapeHtml(String(offer.type || 'offer').toUpperCase())}</span>
                             </div>
-                        </div>
+                            <div class="offer-body">
+                                <h3 class="h5 text-truncate" style="color:var(--text);font-weight:600">${escapeHtml(offer.title || 'Travel Offer')}</h3>
+                                <div class="attraction-meta small text-muted mb-3">
+                                    <i class="fas fa-building"></i> ${escapeHtml(companyName)}<br>
+                                    <i class="fas fa-map-marker-alt"></i> ${escapeHtml(offer.destination || 'Egypt')}<br>
+                                    <i class="fas fa-calendar"></i> ${escapeHtml(offer.duration || 'Flexible')}<br>
+                                    <i class="fas fa-users"></i> ${Number(offer.availableSeats) || 0} seats available
+                                </div>
+                                <p class="text-slice" style="color:var(--text-muted);font-size:.9rem;flex:1">${escapeHtml(offer.description || 'No description provided.')}</p>
+                                <div class="price-tag my-2" style="color:#d4af37;font-weight:700;font-size:1.15rem">${formatPrice(Number(offer.price) || 0)}</div>
+                                <button type="button" class="btn btn-gold w-100 mt-2 book-offer-btn" data-offer-id="${escapeHtml(offer._id)}">
+                                    <i class="fas fa-bookmark"></i> Book Now
+                                </button>
+                            </div>
+                        </article>
                     </div>
-                `).join('')
-                : '<div class="col-12"><p class="text-center text-muted py-4">No tourism offers available at the moment.</p></div>';
-        } catch (_) {
-            container.innerHTML = '<div class="col-12"><p class="text-center text-danger py-4">Unable to load tourism offers.</p></div>';
+                `;
+            }).join('') : '<div class="col-12"><p class="text-center text-muted py-4">No offers available at the moment.</p></div>';
+
+            container.querySelectorAll('.book-offer-btn').forEach(button => {
+                button.addEventListener('click', () => bookOffer(button.dataset.offerId));
+            });
+        } catch (error) {
+            console.error('Unable to load tourism offers:', error);
+            container.innerHTML = '<div class="col-12 text-center text-danger py-4"><i class="fas fa-exclamation-circle"></i> Failed to load offers. Please try again later.</div>';
         }
     }
 
     async function loadCompanies() {
         const container = document.getElementById('companies-grid');
+        showSkeletons(container, 360);
+
         try {
             const data = await fetchJson('../api/companies');
-            const companies = data.companies || data || [];
-            container.innerHTML = companies.length
-                ? companies.map(company => `
+            const companies = Array.isArray(data.companies) ? data.companies : [];
+            container.innerHTML = companies.length ? companies.map(company => {
+                const image = safeImageUrl(company.logo, FALLBACK_COMPANY_IMAGE);
+                return `
                     <div class="col-12 col-md-6 col-lg-4">
-                        <div class="company-card h-100">
-                            <div class="company-body p-3">
-                                <h4><i class="fas fa-building me-2" style="color:#d4af37"></i>${escapeHtml(company.companyName || 'Tourism Company')}</h4>
-                                <p class="text-muted small">${escapeHtml(company.city || company.address || '')}</p>
-                                <a class="btn btn-gold w-100 mt-auto" href="company-profile.html?id=${encodeURIComponent(company._id || '')}">
-                                    View Company
+                        <article class="company-card">
+                            <img class="company-img" src="${escapeHtml(image)}" alt="${escapeHtml(company.companyName || 'Tourism company')}" loading="lazy">
+                            <div class="company-body">
+                                <div class="d-flex gap-2 mb-2">
+                                    ${company.verified ? '<span class="badge bg-success"><i class="fas fa-check"></i> Verified</span>' : ''}
+                                    ${company.ministry ? '<span class="badge bg-warning text-dark"><i class="fas fa-star"></i> Ministry</span>' : ''}
+                                </div>
+                                <h3 class="h5" style="color:var(--text);font-weight:600">${escapeHtml(company.companyName || 'Tourism Company')}</h3>
+                                <div class="attraction-meta small text-muted mb-3" style="flex:1">
+                                    <i class="fas fa-map-marker-alt"></i> ${escapeHtml(company.governorate || 'Egypt')}<br>
+                                    <i class="fas fa-briefcase"></i> ${Number(company.experience) || 0} years of experience<br>
+                                    <i class="fas fa-users"></i> ${Number(company.employees) || 0} employees
+                                </div>
+                                <a class="btn btn-outline-gold w-100 mt-3" href="company-profile.html?id=${encodeURIComponent(company._id)}">
+                                    <i class="fas fa-eye"></i> View Profile
                                 </a>
                             </div>
-                        </div>
+                        </article>
                     </div>
-                `).join('')
-                : '<div class="col-12"><p class="text-center text-muted py-4">No approved tourism companies available at the moment.</p></div>';
-        } catch (_) {
-            container.innerHTML = '<div class="col-12"><p class="text-center text-danger py-4">Unable to load tourism companies.</p></div>';
+                `;
+            }).join('') : '<div class="col-12"><p class="text-center text-muted py-4">No registered companies found.</p></div>';
+        } catch (error) {
+            console.error('Unable to load tourism companies:', error);
+            container.innerHTML = '<div class="col-12 text-center text-danger py-4"><i class="fas fa-exclamation-circle"></i> Failed to load companies. Please try again later.</div>';
         }
     }
 
-    loadOffers();
-    loadCompanies();
+    function bookOffer(id) {
+        if (!Storage.get('travelnow-user')) {
+            showToast('Please login to book', 'warning');
+            setTimeout(() => { window.location.href = 'login.html'; }, 1000);
+            return;
+        }
+        window.location.href = `payment.html?offer=${encodeURIComponent(id)}`;
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+        loadOffers();
+        loadCompanies();
+    });
     </script>
 </body>
 </html>
