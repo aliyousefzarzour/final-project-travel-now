@@ -2,7 +2,9 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const config = require('../config');
+const connectDB = require('../database/connection');
 const User = require('../models/User');
 const Company = require('../models/Company');
 const Airline = require('../models/Airline');
@@ -173,6 +175,9 @@ exports.verifyRegistration = async (req, res) => {
 // =================== LOGIN ===================
 exports.login = async (req, res) => {
     try {
+        if (mongoose.connection.readyState !== 1) {
+            await connectDB();
+        }
         const { email, password } = req.body;
 
         // Validation
