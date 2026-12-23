@@ -92,6 +92,11 @@
             100% { transform: translateX(100%); }
         }
         body.dark-mode .sk-card { background: #143552; }
+        #flight-search-form .flight-search-submit {
+            white-space: nowrap;
+            overflow-wrap: normal;
+            word-break: normal;
+        }
     </style>
 </head>
 <body>
@@ -125,7 +130,7 @@
                 <input id="flight-passengers" name="travelers" type="number" class="form-control" min="1" max="50" value="1" required>
             </div>
             <div class="col-12 col-lg-2 d-flex gap-2">
-                <button type="submit" class="btn btn-gold flex-grow-1"><i class="fas fa-search"></i> Search</button>
+                <button type="submit" class="btn btn-gold flex-grow-1 flight-search-submit"><i class="fas fa-search"></i> Search</button>
                 <button type="reset" class="btn btn-outline-light" aria-label="Clear flight search"><i class="fas fa-rotate-left"></i></button>
             </div>
         </form>
